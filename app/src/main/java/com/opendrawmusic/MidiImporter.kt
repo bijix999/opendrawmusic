@@ -10,6 +10,14 @@ data class MidiImportResult(
     val skippedNotes: Int
 )
 
+data class MidiLayerImportResult(
+    val layersByFrame: Map<Int, ProjectLayer>,
+    val instrument: String,
+    val importedNotes: Int,
+    val skippedNotes: Int,
+    val requiredFrameCount: Int
+)
+
 /**
  * Standard MIDI File (SMF) parser and mapper into [MusicProject].
  *
@@ -83,11 +91,17 @@ object MidiImporter {
         }
     }
 
-    fun import(
+    private data class ParsedSmf(
+        val division: Int,
+        val bpm: Int,
+        val melodicTrack: ParsedTrack,
+        val selectedInstrument: String
+    )
+
+    private fun parseSmf(
         bytes: ByteArray,
-        title: String = "Imported MIDI",
-        instrumentOptions: List<InstrumentOption> = InstrumentCatalog.coreOptions()
-    ): MidiImportResult {
+        instrumentOptions: List<InstrumentOption>
+    ): ParsedSmf {
         if (bytes.size < 14) throw IllegalArgumentException("File is too small to be a MIDI file")
         val cursor = ByteCursor(bytes)
         if (cursor.readAscii(4) != "MThd") {
@@ -132,50 +146,67 @@ object MidiImporter {
         } else {
             "SF_SOFT_KEY"
         }
+        val bpm = (firstBpm ?: 120).coerceIn(TEMPO_SLIDER_MIN_BPM, TEMPO_SLIDER_MAX_BPM)
+        return ParsedSmf(division = division, bpm = bpm, melodicTrack = melodicTrack, selectedInstrument = selectedInstrument)
+    }
 
-        val rootMidi = 48
-        val scaleId = "CHROMATIC"
+    private fun mapNotesByFrameOffset(
+        notes: List<ParsedNote>,
+        division: Int,
+        rootMidi: Int,
+        scaleId: String
+    ): Triple<Map<Int, List<Int>>, Int, Int> {
         val pitchToLine = buildMap<Int, Int> {
             for (line in 1..PITCH_LINES) {
                 val midi = midiForLine(line, rootMidi, scaleId) ?: continue
                 putIfAbsent(midi, line)
             }
         }
-
         val ticksPerStep = division.toDouble() / 4.0
-        val cellsByFrame = sortedMapOf<Int, LinkedHashSet<Int>>()
+        val cellsByOffset = sortedMapOf<Int, LinkedHashSet<Int>>()
         var importedNotes = 0
         var skippedNotes = 0
-        var maxFrameIndex = 0
 
-        for (noteEvent in melodicTrack.notes) {
+        for (noteEvent in notes) {
             val line = pitchToLine[noteEvent.note]
             if (line == null) {
                 skippedNotes++
                 continue
             }
             val globalStep = (noteEvent.tick.toDouble() / ticksPerStep).roundToInt().coerceAtLeast(0)
-            val frameIndex = globalStep / GRID_STEPS
+            val frameOffset = globalStep / GRID_STEPS
             val localStep = globalStep % GRID_STEPS
             val cell = (line - 1) * GRID_STEPS + localStep
-            cellsByFrame.getOrPut(frameIndex) { linkedSetOf() }.add(cell)
-            if (frameIndex > maxFrameIndex) maxFrameIndex = frameIndex
+            cellsByOffset.getOrPut(frameOffset) { linkedSetOf() }.add(cell)
             importedNotes++
         }
-
         if (importedNotes == 0) {
             throw IllegalArgumentException("No notes fit within the 36-line pitch range")
         }
+        return Triple(cellsByOffset.mapValues { it.value.toList() }, importedNotes, skippedNotes)
+    }
 
+    fun import(
+        bytes: ByteArray,
+        title: String = "Imported MIDI",
+        instrumentOptions: List<InstrumentOption> = InstrumentCatalog.coreOptions()
+    ): MidiImportResult {
+        val parsed = parseSmf(bytes, instrumentOptions)
+        val rootMidi = 48
+        val scaleId = "CHROMATIC"
+        val (cellsByOffset, importedNotes, skippedNotes) =
+            mapNotesByFrameOffset(parsed.melodicTrack.notes, parsed.division, rootMidi, scaleId)
+
+        val maxFrameIndex = cellsByOffset.keys.maxOrNull() ?: 0
         val frameCount = (maxFrameIndex + 1).coerceAtLeast(1)
         val frames = List(frameCount) { frameIdx ->
-            val cells = cellsByFrame[frameIdx]?.toList().orEmpty()
+            val cells = cellsByOffset[frameIdx].orEmpty()
             val strokes = if (cells.isEmpty()) {
                 emptyList()
             } else {
                 listOf(
                     ProjectStroke(
-                        instrument = selectedInstrument,
+                        instrument = parsed.selectedInstrument,
                         tool = "BRUSH",
                         points = emptyList(),
                         cells = cells
@@ -185,17 +216,54 @@ object MidiImporter {
             ProjectFrame(strokes = strokes)
         }
 
-        val bpm = (firstBpm ?: 120).coerceIn(TEMPO_SLIDER_MIN_BPM, TEMPO_SLIDER_MAX_BPM)
         val project = MusicProject(
             id = "midi-${System.currentTimeMillis()}",
             title = title.ifBlank { "Imported MIDI" },
-            bpm = bpm,
+            bpm = parsed.bpm,
             rootMidi = rootMidi,
             scale = scaleId,
-            selectedInstrument = selectedInstrument,
+            selectedInstrument = parsed.selectedInstrument,
             frames = frames
         )
         return MidiImportResult(project = project, importedNotes = importedNotes, skippedNotes = skippedNotes)
+    }
+
+    fun importAsLayers(
+        bytes: ByteArray,
+        project: MusicProject,
+        instrumentOptions: List<InstrumentOption> = InstrumentCatalog.coreOptions()
+    ): MidiLayerImportResult {
+        val parsed = parseSmf(bytes, instrumentOptions)
+        val (cellsByOffset, importedNotes, skippedNotes) =
+            mapNotesByFrameOffset(parsed.melodicTrack.notes, parsed.division, project.rootMidi, project.scale)
+
+        val startFrame = project.selectedFrame.coerceAtLeast(0)
+        val layersByFrame = sortedMapOf<Int, ProjectLayer>()
+        for ((offset, cells) in cellsByOffset) {
+            val targetFrame = startFrame + offset
+            val existingLayerCount = project.frames.getOrNull(targetFrame)?.layers?.size ?: 0
+            val stroke = ProjectStroke(
+                instrument = parsed.selectedInstrument,
+                tool = "BRUSH",
+                points = emptyList(),
+                cells = cells
+            )
+            layersByFrame[targetFrame] = ProjectLayer(
+                name = "Layer ${existingLayerCount + 1}",
+                instrument = parsed.selectedInstrument,
+                strokes = listOf(stroke),
+                visible = true
+            )
+        }
+        val maxTargetFrame = layersByFrame.keys.maxOrNull() ?: startFrame
+        val requiredFrameCount = maxOf(project.frames.size, maxTargetFrame + 1)
+        return MidiLayerImportResult(
+            layersByFrame = layersByFrame,
+            instrument = parsed.selectedInstrument,
+            importedNotes = importedNotes,
+            skippedNotes = skippedNotes,
+            requiredFrameCount = requiredFrameCount
+        )
     }
 
     private fun parseTrack(cursor: ByteCursor): Pair<ParsedTrack, Int?> {

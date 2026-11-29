@@ -22,93 +22,96 @@ package com.opendrawmusic
  */
 class FrameHistory {
 
-    /** Per-frame undo stacks; `undos[i]` belongs to frame i. */
-    private val undos = mutableListOf<MutableList<List<ProjectStroke>>>()
+    private data class LayerStacks(
+        val undo: MutableList<List<ProjectStroke>> = mutableListOf(),
+        val redo: MutableList<List<ProjectStroke>> = mutableListOf()
+    )
 
-    /** Per-frame redo stacks; `redos[i]` belongs to frame i. */
-    private val redos = mutableListOf<MutableList<List<ProjectStroke>>>()
+    /** Per-frame, per-layer undo/redo stacks; `frameStacks[i][layerId]` belongs to frame i, layer layerId. */
+    private val frameStacks = mutableListOf<MutableMap<String, LayerStacks>>()
 
     companion object {
         /** Same cap the pre-Run-7 undo stack had. */
         const val MAX_ENTRIES = 100
+        private const val DEFAULT_LAYER_ID = "__default__"
     }
 
-    private fun stacksFor(index: Int): Pair<MutableList<List<ProjectStroke>>, MutableList<List<ProjectStroke>>> {
+    private fun stacksFor(index: Int, layerId: String): LayerStacks {
         require(index >= 0) { "frame index must be >= 0, was $index" }
-        while (undos.size <= index) {
-            undos.add(mutableListOf())
-            redos.add(mutableListOf())
+        while (frameStacks.size <= index) {
+            frameStacks.add(mutableMapOf())
         }
-        return undos[index] to redos[index]
+        return frameStacks[index].getOrPut(layerId) { LayerStacks() }
     }
 
     /** Grows the parallel lists to [frameCount] frames (new frames start empty). */
     fun ensureSize(frameCount: Int) {
         require(frameCount >= 1) { "a project always has at least 1 frame" }
-        while (undos.size < frameCount) {
-            undos.add(mutableListOf())
-            redos.add(mutableListOf())
+        while (frameStacks.size < frameCount) {
+            frameStacks.add(mutableMapOf())
         }
     }
 
     /** Drops all histories and starts [frameCount] fresh empty ones (load / import). */
     fun reset(frameCount: Int) {
-        undos.clear()
-        redos.clear()
+        frameStacks.clear()
         ensureSize(frameCount)
     }
 
-    /**
-     * Records the frame's content BEFORE an edit: pushes [before] onto the frame's undo
-     * stack, clears its redo stack, caps at [MAX_ENTRIES]. Called for paint, erase and
-     * Clear - never for adding a frame (§3.1.5e).
-     */
     fun recordEdit(frameIndex: Int, before: List<ProjectStroke>) {
-        val (undo, redo) = stacksFor(frameIndex)
-        undo.add(before)
-        if (undo.size > MAX_ENTRIES) undo.removeAt(0)
-        redo.clear()
+        recordEdit(frameIndex, DEFAULT_LAYER_ID, before)
     }
 
-    fun canUndo(frameIndex: Int): Boolean =
-        frameIndex >= 0 && frameIndex < undos.size && undos[frameIndex].isNotEmpty()
+    fun recordEdit(frameIndex: Int, layerId: String, before: List<ProjectStroke>) {
+        val stacks = stacksFor(frameIndex, layerId)
+        stacks.undo.add(before)
+        if (stacks.undo.size > MAX_ENTRIES) stacks.undo.removeAt(0)
+        stacks.redo.clear()
+    }
 
-    fun canRedo(frameIndex: Int): Boolean =
-        frameIndex >= 0 && frameIndex < redos.size && redos[frameIndex].isNotEmpty()
+    fun canUndo(frameIndex: Int, layerId: String = DEFAULT_LAYER_ID): Boolean =
+        frameIndex in frameStacks.indices && (frameStacks[frameIndex][layerId]?.undo?.isNotEmpty() == true)
 
-    /**
-     * Undoes the frame's last edit. [current] is the frame's content now; it is pushed
-     * onto the redo stack and the previous content is returned, or null if there is
-     * nothing to undo for THIS frame.
-     */
-    fun undo(frameIndex: Int, current: List<ProjectStroke>): List<ProjectStroke>? {
-        val (undo, redo) = stacksFor(frameIndex)
-        if (undo.isEmpty()) return null
-        val previous = undo.removeAt(undo.lastIndex)
-        redo.add(current)
+    fun canRedo(frameIndex: Int, layerId: String = DEFAULT_LAYER_ID): Boolean =
+        frameIndex in frameStacks.indices && (frameStacks[frameIndex][layerId]?.redo?.isNotEmpty() == true)
+
+    fun undo(frameIndex: Int, current: List<ProjectStroke>): List<ProjectStroke>? =
+        undo(frameIndex, DEFAULT_LAYER_ID, current)
+
+    fun undo(frameIndex: Int, layerId: String, current: List<ProjectStroke>): List<ProjectStroke>? {
+        val stacks = stacksFor(frameIndex, layerId)
+        if (stacks.undo.isEmpty()) return null
+        val previous = stacks.undo.removeAt(stacks.undo.lastIndex)
+        stacks.redo.add(current)
         return previous
     }
 
-    /** Redoes the frame's last undone edit; null if there is nothing to redo. */
-    fun redo(frameIndex: Int, current: List<ProjectStroke>): List<ProjectStroke>? {
-        val (undo, redo) = stacksFor(frameIndex)
-        if (redo.isEmpty()) return null
-        val next = redo.removeAt(redo.lastIndex)
-        undo.add(current)
+    fun redo(frameIndex: Int, current: List<ProjectStroke>): List<ProjectStroke>? =
+        redo(frameIndex, DEFAULT_LAYER_ID, current)
+
+    fun redo(frameIndex: Int, layerId: String, current: List<ProjectStroke>): List<ProjectStroke>? {
+        val stacks = stacksFor(frameIndex, layerId)
+        if (stacks.redo.isEmpty()) return null
+        val next = stacks.redo.removeAt(stacks.redo.lastIndex)
+        stacks.undo.add(current)
         return next
+    }
+
+    fun deleteLayer(frameIndex: Int, layerId: String) {
+        if (frameIndex in frameStacks.indices) {
+            frameStacks[frameIndex].remove(layerId)
+        }
     }
 
     /** Appends an empty history for a newly added frame (+ button, §3.1.5e). */
     fun addFrame() {
-        undos.add(mutableListOf())
-        redos.add(mutableListOf())
+        frameStacks.add(mutableMapOf())
     }
 
     /** Inserts an empty history at [frameIndex] (menu Add/Paste before/after). */
     fun insertFrame(frameIndex: Int) {
-        val pos = frameIndex.coerceIn(0, undos.size)
-        undos.add(pos, mutableListOf())
-        redos.add(pos, mutableListOf())
+        val pos = frameIndex.coerceIn(0, frameStacks.size)
+        frameStacks.add(pos, mutableMapOf())
     }
 
     /**
@@ -117,16 +120,15 @@ class FrameHistory {
      * discarded, the others are untouched).
      */
     fun deleteFrame(frameIndex: Int) {
-        require(frameIndex in 0 until undos.size) { "no history for frame $frameIndex" }
-        undos.removeAt(frameIndex)
-        redos.removeAt(frameIndex)
+        require(frameIndex in frameStacks.indices) { "no history for frame $frameIndex" }
+        frameStacks.removeAt(frameIndex)
     }
 
-    /** Test/introspection helper: entries currently undoable for a frame. */
-    fun undoSize(frameIndex: Int): Int =
-        if (frameIndex in 0 until undos.size) undos[frameIndex].size else 0
+    /** Test/introspection helper: entries currently undoable for a frame/layer. */
+    fun undoSize(frameIndex: Int, layerId: String = DEFAULT_LAYER_ID): Int =
+        if (frameIndex in frameStacks.indices) frameStacks[frameIndex][layerId]?.undo?.size ?: 0 else 0
 
-    /** Test/introspection helper: entries currently redoable for a frame. */
-    fun redoSize(frameIndex: Int): Int =
-        if (frameIndex in 0 until redos.size) redos[frameIndex].size else 0
+    /** Test/introspection helper: entries currently redoable for a frame/layer. */
+    fun redoSize(frameIndex: Int, layerId: String = DEFAULT_LAYER_ID): Int =
+        if (frameIndex in frameStacks.indices) frameStacks[frameIndex][layerId]?.redo?.size ?: 0 else 0
 }

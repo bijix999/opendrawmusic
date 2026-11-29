@@ -161,6 +161,10 @@ class MainActivity : ComponentActivity() {
         if (uri != null) importMidiFromUri(uri)
     }
 
+    private val importMidiAsLayerLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importMidiAsLayerFromUri(uri)
+    }
+
     init {
         System.loadLibrary("opendrawmusic-native")
     }
@@ -348,6 +352,8 @@ class MainActivity : ComponentActivity() {
         // Live brush overlay (§3.5): fed by the grid gesture, cleared when the finger lifts.
         var liveCells by remember { mutableStateOf<Set<Int>>(emptySet()) }
         var livePath by remember { mutableStateOf<List<Offset>>(emptyList()) }
+        var showLayerPanel by remember { mutableStateOf(false) }
+        var confirmDeleteLayerIndex by remember { mutableIntStateOf(-1) }
         // Part C: 150 ms linear fade-in for newly committed Free-draw stroke blocks.
         var fadeInCells by remember { mutableStateOf<Set<Int>>(emptySet()) }
         var fadeInAlpha by remember { mutableFloatStateOf(1f) }
@@ -440,7 +446,15 @@ class MainActivity : ComponentActivity() {
                                 advanceFrameOnEdge()
                             },
                             modifier = Modifier.fillMaxWidth().weight(1f),
-                            readoutHeight = 20.dp
+                            readoutHeight = 28.dp,
+                            showLayerPanel = showLayerPanel,
+                            onToggleLayerPanel = { showLayerPanel = !showLayerPanel },
+                            onDismissLayerPanel = { showLayerPanel = false },
+                            onRequestDeleteLayer = { confirmDeleteLayerIndex = it },
+                            onImportMidiAsLayer = {
+                                showLayerPanel = false
+                                importMidiAsLayerLauncher.launch(arrayOf("audio/midi", "audio/x-midi", "application/x-midi", "*/*"))
+                            }
                         )
                         FrameStrip(s = 0.85f, stripHeight = 56.dp)
                     }
@@ -539,7 +553,15 @@ class MainActivity : ComponentActivity() {
                             advanceFrameOnEdge()
                         },
                         modifier = Modifier.fillMaxWidth().weight(1f),
-                        readoutHeight = 24.dp
+                        readoutHeight = 28.dp,
+                        showLayerPanel = showLayerPanel,
+                        onToggleLayerPanel = { showLayerPanel = !showLayerPanel },
+                        onDismissLayerPanel = { showLayerPanel = false },
+                        onRequestDeleteLayer = { confirmDeleteLayerIndex = it },
+                        onImportMidiAsLayer = {
+                            showLayerPanel = false
+                            importMidiAsLayerLauncher.launch(arrayOf("audio/midi", "audio/x-midi", "application/x-midi", "*/*"))
+                        }
                     )
                     Spacer(Modifier.height(sectionGap))
                     FrameStrip(s)
@@ -559,7 +581,16 @@ class MainActivity : ComponentActivity() {
                     options = instrumentOptions,
                     selected = project.selectedInstrument,
                     onDismiss = { picker = null },
-                    onSelect = { id -> changeProject(project.copy(selectedInstrument = id)); picker = null }
+                    onSelect = { id ->
+                        val frame = project.selectedFrameObj
+                        val activeIdx = frame.safeActiveLayerIndex
+                        val updatedLayers = frame.layers.toMutableList()
+                        if (activeIdx in updatedLayers.indices) {
+                            updatedLayers[activeIdx] = updatedLayers[activeIdx].copy(instrument = id)
+                        }
+                        changeProject(project.withFrameLayers(project.selectedFrame, updatedLayers, activeIdx).copy(selectedInstrument = id))
+                        picker = null
+                    }
                 )
                 "key" -> PickerDialog("Key", musicalKeys.map { it.first to it.second.toString() }, project.rootMidi.toString(), { picker = null }) { root -> changeProject(project.copy(rootMidi = root.toInt())); picker = null }
                 "scale" -> PickerDialog("Musical Scale", musicalScales.map { it.label to it.id }, project.scale, { picker = null }) { scale -> changeProject(project.copy(scale = scale)); picker = null }
@@ -612,6 +643,24 @@ class MainActivity : ComponentActivity() {
                 onWav = { exportPopup = false; exportWav() },
                 onMidi = { exportPopup = false; exportMidi() },
                 onDismiss = { exportPopup = false }
+            )
+        }
+        if (confirmDeleteLayerIndex in project.selectedFrameObj.layers.indices && project.selectedFrameObj.layers.size > 1) {
+            val targetIdx = confirmDeleteLayerIndex
+            val targetLayer = project.selectedFrameObj.layers[targetIdx]
+            AlertDialog(
+                onDismissRequest = { confirmDeleteLayerIndex = -1 },
+                title = { Text("Delete ${targetLayer.name}?") },
+                text = { Text("Removes this layer and its notes from frame ${project.selectedFrame + 1}.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmDeleteLayerIndex = -1
+                        deleteLayer(targetIdx)
+                    }) { Text("Delete") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmDeleteLayerIndex = -1 }) { Text("Cancel") }
+                }
             )
         }
         if (showLibrary) {
@@ -924,20 +973,73 @@ class MainActivity : ComponentActivity() {
         onCellsPainted: (Set<Int>, List<Pair<Float, Float>>) -> Unit,
         onAdvanceFrame: () -> Unit,
         modifier: Modifier = Modifier,
-        readoutHeight: Dp = 24.dp
+        readoutHeight: Dp = 28.dp,
+        showLayerPanel: Boolean = false,
+        onToggleLayerPanel: () -> Unit = {},
+        onDismissLayerPanel: () -> Unit = {},
+        onRequestDeleteLayer: (Int) -> Unit = {},
+        onImportMidiAsLayer: () -> Unit = {}
     ) {
         val palette = LocalAppPalette.current
+        val currentFrameObj = project.selectedFrameObj
+        val currentLayers = currentFrameObj.layers
+        val activeLayerIdx = currentFrameObj.safeActiveLayerIndex
         Column(modifier = modifier) {
-            Text(
-                if (displayedPitch == null) "Line ${selectedRow + 1}: Unknown" else "Line ${selectedRow + 1}: ${midiNoteName(displayedPitch)}",
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    letterSpacing = 0.25.sp,
-                    color = palette.textPrimary
-                ),
-                modifier = Modifier.height(readoutHeight)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth().height(readoutHeight.coerceAtLeast(28.dp)),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    if (displayedPitch == null) "Line ${selectedRow + 1}: Unknown" else "Line ${selectedRow + 1}: ${midiNoteName(displayedPitch)}",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.25.sp,
+                        color = palette.textPrimary
+                    )
+                )
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .height(26.dp)
+                            .widthIn(min = 96.dp, max = 148.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (palette.isDark) palette.surface else Color(0xFFF3EDF7))
+                            .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+                            .clickable(onClick = onToggleLayerPanel)
+                            .padding(horizontal = 10.dp)
+                            .semantics { contentDescription = "Layer ${activeLayerIdx + 1} of ${currentLayers.size}" },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "Layer ${activeLayerIdx + 1}/${currentLayers.size} \u25BE",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.primaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (showLayerPanel) {
+                        LayerPanelPopup(
+                            layers = currentLayers,
+                            activeLayerIndex = activeLayerIdx,
+                            steps = project.steps,
+                            rows = project.rows,
+                            instrumentNameFor = { id -> resolveOption(id)?.name ?: id },
+                            strokeColorFor = { stroke -> strokeColorFor(stroke) },
+                            onSelectLayer = { idx -> selectLayer(idx) },
+                            onToggleVisible = { idx -> toggleLayerVisibility(idx) },
+                            onRequestDelete = onRequestDeleteLayer,
+                            onReorderLayer = { from, to -> reorderLayer(from, to) },
+                            onAddLayer = { addLayer() },
+                            onImportMidiAsLayer = onImportMidiAsLayer,
+                            onDismiss = onDismissLayerPanel
+                        )
+                    }
+                }
+            }
             val displayedFrame = displayedFrameIndex(
                 selectedFrame = project.selectedFrame,
                 frameCount = project.frames.size,
@@ -969,7 +1071,7 @@ class MainActivity : ComponentActivity() {
                 crossfadeOutgoingAlpha = 0f
                 crossfadeIncomingAlpha = 1f
             }
-            val displayedStrokes = project.frames.getOrElse(displayedFrame) { ProjectFrame() }.strokes
+            val displayedFrameObj = project.frames.getOrElse(displayedFrame) { ProjectFrame() }
             val outgoingStrokes = if (outgoingGridFrame in project.frames.indices && crossfadeOutgoingAlpha > 0f) {
                 project.frames[outgoingGridFrame].strokes
             } else {
@@ -977,7 +1079,8 @@ class MainActivity : ComponentActivity() {
             }
             GridCanvas(
                 project = project,
-                strokes = displayedStrokes,
+                layers = displayedFrameObj.layers,
+                activeLayerIndex = displayedFrameObj.safeActiveLayerIndex,
                 outgoingStrokes = outgoingStrokes,
                 outgoingAlpha = crossfadeOutgoingAlpha,
                 incomingAlpha = crossfadeIncomingAlpha,
@@ -1011,7 +1114,7 @@ class MainActivity : ComponentActivity() {
         val undoButton: @Composable (Modifier, Dp) -> Unit = { mod, h ->
             Button(
                 onClick = { undo() },
-                enabled = frameHistory.canUndo(project.selectedFrame),
+                enabled = frameHistory.canUndo(project.selectedFrame, project.selectedActiveLayer.id),
                 colors = primaryButtonColors,
                 modifier = mod.height(h),
                 shape = RoundedCornerShape(14.dp),
@@ -1021,7 +1124,7 @@ class MainActivity : ComponentActivity() {
         val redoButton: @Composable (Modifier, Dp) -> Unit = { mod, h ->
             Button(
                 onClick = { redo() },
-                enabled = frameHistory.canRedo(project.selectedFrame),
+                enabled = frameHistory.canRedo(project.selectedFrame, project.selectedActiveLayer.id),
                 colors = primaryButtonColors,
                 modifier = mod.height(h),
                 shape = RoundedCornerShape(14.dp),
@@ -1432,7 +1535,8 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun GridCanvas(
         project: MusicProject,
-        strokes: List<ProjectStroke>,
+        layers: List<ProjectLayer>,
+        activeLayerIndex: Int,
         outgoingStrokes: List<ProjectStroke>,
         outgoingAlpha: Float,
         incomingAlpha: Float,
@@ -1462,12 +1566,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        val cellColors = remember(strokes, instrumentOptions, liveCells, brushType) {
+        val cellColors = remember(layers, activeLayerIndex, instrumentOptions, liveCells, brushType) {
             val colors = mutableMapOf<Int, Color>()
-            strokes.forEach { stroke ->
-                if (stroke.tool == "TRUE_FREE_DRAW") return@forEach
-                val color = strokeColorFor(stroke)
-                stroke.cells.forEach { colors[it] = color }
+            layers.forEachIndexed { layerIdx, layer ->
+                if (!layer.visible) return@forEachIndexed
+                val layerAlpha = if (layerIdx == activeLayerIndex) 1f else 0.35f
+                layer.strokes.forEach { stroke ->
+                    if (stroke.tool == "TRUE_FREE_DRAW") return@forEach
+                    val color = strokeColorFor(stroke).let { it.copy(alpha = it.alpha * layerAlpha) }
+                    stroke.cells.forEach { colors[it] = color }
+                }
             }
             // Live brush feedback (§3.5): cells picked up so far, in the brush colour.
             if (liveCells.isNotEmpty() && project.selectedTool == "BRUSH") {
@@ -1593,8 +1701,12 @@ class MainActivity : ComponentActivity() {
                     if (stroke.tool == "TRUE_FREE_DRAW") drawFreeDrawStroke(stroke, liveStrokeWidth, outgoingAlpha)
                 }
             }
-            strokes.forEach { stroke ->
-                if (stroke.tool == "TRUE_FREE_DRAW") drawFreeDrawStroke(stroke, liveStrokeWidth, incomingAlpha)
+            layers.forEachIndexed { layerIdx, layer ->
+                if (!layer.visible) return@forEachIndexed
+                val layerAlpha = if (layerIdx == activeLayerIndex) 1f else 0.35f
+                layer.strokes.forEach { stroke ->
+                    if (stroke.tool == "TRUE_FREE_DRAW") drawFreeDrawStroke(stroke, liveStrokeWidth, incomingAlpha * layerAlpha)
+                }
             }
             drawGridLines(palette, accentBeats = true)
             if (livePath.size == 1) {
@@ -1749,15 +1861,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Applies an edit to the selected frame's content, recording one undo step for it. */
+    /** Applies an edit to the selected frame's active layer, recording one undo step for it. */
     private fun editSelectedFrame(updated: MusicProject) {
         val index = project.selectedFrame
-        val before = project.selectedStrokes
-        if (updated.selectedStrokes == before && updated.selectedFrame == index) {
+        val activeLayer = project.selectedActiveLayer
+        val before = activeLayer.strokes
+        if (updated.selectedActiveLayerStrokes == before && updated.selectedFrame == index) {
             project = updated.copy(updatedAt = System.currentTimeMillis())
             return
         }
-        frameHistory.recordEdit(index, before)
+        frameHistory.recordEdit(index, activeLayer.id, before)
         project = updated.copy(updatedAt = System.currentTimeMillis())
     }
 
@@ -1770,12 +1883,13 @@ class MainActivity : ComponentActivity() {
 
     private fun editCells(cells: Set<Int>, points: List<Pair<Float, Float>>) {
         if (cells.isEmpty()) return
-        val before = project.selectedStrokes
+        val activeLayer = project.selectedActiveLayer
+        val before = activeLayer.strokes
         val brushToolId = if (brushType == "TRUE_FREE_DRAW") "TRUE_FREE_DRAW" else "BRUSH"
         val nextStrokes = applyStrokeEdit(
             before = before,
             activeTool = project.selectedTool,
-            instrument = project.selectedInstrument,
+            instrument = activeLayer.instrument,
             brushToolId = brushToolId,
             cells = cells,
             points = points
@@ -1786,7 +1900,8 @@ class MainActivity : ComponentActivity() {
 
     private fun undo() {
         val index = project.selectedFrame
-        val restored = frameHistory.undo(index, project.selectedStrokes)
+        val activeLayer = project.selectedActiveLayer
+        val restored = frameHistory.undo(index, activeLayer.id, activeLayer.strokes)
         if (restored == null) { status = "Undo history is empty"; return }
         project = project.withFrameStrokes(index, restored).copy(updatedAt = System.currentTimeMillis())
         status = "Undo"
@@ -1794,21 +1909,79 @@ class MainActivity : ComponentActivity() {
 
     private fun redo() {
         val index = project.selectedFrame
-        val restored = frameHistory.redo(index, project.selectedStrokes)
+        val activeLayer = project.selectedActiveLayer
+        val restored = frameHistory.redo(index, activeLayer.id, activeLayer.strokes)
         if (restored == null) { status = "Redo history is empty"; return }
         project = project.withFrameStrokes(index, restored).copy(updatedAt = System.currentTimeMillis())
         status = "Redo"
     }
 
     private fun clearProject() {
-        // Clear affects ONLY the selected frame (§3.1.5a) and is itself one undoable
-        // entry in that frame's history (§3.1.5d).
-        val before = project.selectedStrokes
+        // Clear affects ONLY the active layer on the selected frame and is one undoable entry.
+        val activeLayer = project.selectedActiveLayer
+        val before = activeLayer.strokes
         if (before.isEmpty()) return
-        frameHistory.recordEdit(project.selectedFrame, before)
+        frameHistory.recordEdit(project.selectedFrame, activeLayer.id, before)
         project = project.withFrameStrokes(project.selectedFrame, emptyList())
             .copy(updatedAt = System.currentTimeMillis())
-        status = "Cleared frame ${project.selectedFrame + 1}"
+        status = "Cleared ${activeLayer.name} (frame ${project.selectedFrame + 1})"
+    }
+
+    private fun selectLayer(layerIndex: Int) {
+        val frame = project.selectedFrameObj
+        if (layerIndex !in frame.layers.indices) return
+        project = project.withFrameLayers(project.selectedFrame, frame.layers, layerIndex)
+            .copy(updatedAt = System.currentTimeMillis())
+    }
+
+    private fun toggleLayerVisibility(layerIndex: Int) {
+        val frame = project.selectedFrameObj
+        if (layerIndex !in frame.layers.indices) return
+        val nextLayers = frame.layers.toMutableList()
+        nextLayers[layerIndex] = nextLayers[layerIndex].copy(visible = !nextLayers[layerIndex].visible)
+        project = project.withFrameLayers(project.selectedFrame, nextLayers, frame.safeActiveLayerIndex)
+            .copy(updatedAt = System.currentTimeMillis())
+    }
+
+    private fun addLayer() {
+        val frame = project.selectedFrameObj
+        val nextLayer = ProjectLayer(
+            name = "Layer ${frame.layers.size + 1}",
+            instrument = project.selectedInstrument
+        )
+        val nextLayers = frame.layers + nextLayer
+        project = project.withFrameLayers(project.selectedFrame, nextLayers, nextLayers.lastIndex)
+            .copy(updatedAt = System.currentTimeMillis())
+        status = "${nextLayer.name} added"
+    }
+
+    private fun deleteLayer(layerIndex: Int) {
+        val frame = project.selectedFrameObj
+        if (frame.layers.size <= 1 || layerIndex !in frame.layers.indices) return
+        val removed = frame.layers[layerIndex]
+        frameHistory.deleteLayer(project.selectedFrame, removed.id)
+        val nextLayers = frame.layers.toMutableList().apply { removeAt(layerIndex) }
+        val nextActive = frame.safeActiveLayerIndex.coerceIn(0, nextLayers.lastIndex)
+        project = project.withFrameLayers(project.selectedFrame, nextLayers, nextActive)
+            .copy(updatedAt = System.currentTimeMillis())
+        status = "${removed.name} deleted"
+    }
+
+    private fun reorderLayer(fromIndex: Int, toIndex: Int) {
+        val frame = project.selectedFrameObj
+        if (fromIndex !in frame.layers.indices || toIndex !in frame.layers.indices || fromIndex == toIndex) return
+        val nextLayers = frame.layers.toMutableList()
+        val moved = nextLayers.removeAt(fromIndex)
+        nextLayers.add(toIndex, moved)
+        val oldActive = frame.safeActiveLayerIndex
+        val nextActive = when (oldActive) {
+            fromIndex -> toIndex
+            in (fromIndex + 1)..toIndex -> oldActive - 1
+            in toIndex until fromIndex -> oldActive + 1
+            else -> oldActive
+        }
+        project = project.withFrameLayers(project.selectedFrame, nextLayers, nextActive)
+            .copy(updatedAt = System.currentTimeMillis())
     }
 
     /** + button (§3.3.3): adds a NEW empty frame and selects it. NOT an undo entry. */
@@ -2282,6 +2455,40 @@ class MainActivity : ComponentActivity() {
             status = "MIDI import failed: ${error.message ?: "I/O error"}"
         } catch (error: IllegalArgumentException) {
             status = "MIDI import failed: ${error.message ?: "invalid MIDI file"}"
+        }
+    }
+
+    private fun importMidiAsLayerFromUri(uri: Uri) {
+        try {
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: run { status = "MIDI layer import failed: file could not be opened"; return }
+            val result = MidiImporter.importAsLayers(bytes, project = project, instrumentOptions = instrumentOptions)
+            val nextFrames = project.frames.toMutableList()
+            while (nextFrames.size < result.requiredFrameCount) {
+                nextFrames.add(ProjectFrame())
+            }
+            frameHistory.ensureSize(nextFrames.size)
+            for ((frameIdx, importedLayer) in result.layersByFrame) {
+                val frame = nextFrames[frameIdx]
+                val nextLayers = frame.layers + importedLayer.copy(name = "Layer ${frame.layers.size + 1}")
+                val nextActive = if (frameIdx == project.selectedFrame) nextLayers.lastIndex else frame.safeActiveLayerIndex
+                nextFrames[frameIdx] = ProjectFrame(layers = nextLayers, activeLayerIndex = nextActive)
+            }
+            val startFrameActiveInst = nextFrames[project.selectedFrame].activeLayer.instrument
+            project = project.copy(
+                frames = nextFrames,
+                selectedInstrument = startFrameActiveInst,
+                updatedAt = System.currentTimeMillis()
+            )
+            status = if (result.skippedNotes > 0) {
+                "Imported MIDI layer: ${result.importedNotes} notes (${result.skippedNotes} out of range skipped)"
+            } else {
+                "Imported MIDI layer: ${result.importedNotes} notes across ${result.layersByFrame.size} frame(s)"
+            }
+        } catch (error: IOException) {
+            status = "MIDI layer import failed: ${error.message ?: "I/O error"}"
+        } catch (error: IllegalArgumentException) {
+            status = "MIDI layer import failed: ${error.message ?: "invalid MIDI file"}"
         }
     }
 

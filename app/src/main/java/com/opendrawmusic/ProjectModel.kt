@@ -127,15 +127,60 @@ fun applyStrokeEdit(
     }
 }
 
+data class ProjectLayer(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String = "Layer 1",
+    val instrument: String = "SF_SOFT_KEY",
+    val strokes: List<ProjectStroke> = emptyList(),
+    val visible: Boolean = true
+) {
+    fun deepCopy(): ProjectLayer = copy(
+        strokes = strokes.map { it.copy(points = it.points.toList(), cells = it.cells.toList()) }
+    )
+}
+
 /**
- * One frame of the song. A frame is its own 24 x 36 grid of cells; different frames
- * hold different notes. Frames play sequentially (Run 7 §3.1).
+ * One frame of the song. A frame holds an unlimited list of [layers], each with its own
+ * instrument, strokes, and visibility. Visible layers play together and are exported.
  */
 data class ProjectFrame(
-    val strokes: List<ProjectStroke> = emptyList()
+    val layers: List<ProjectLayer> = listOf(ProjectLayer()),
+    val activeLayerIndex: Int = 0
 ) {
+    constructor(strokes: List<ProjectStroke>) : this(
+        layers = listOf(
+            ProjectLayer(
+                name = "Layer 1",
+                instrument = strokes.firstOrNull()?.instrument ?: "SF_SOFT_KEY",
+                strokes = strokes,
+                visible = true
+            )
+        ),
+        activeLayerIndex = 0
+    )
+
+    val safeActiveLayerIndex: Int
+        get() = activeLayerIndex.coerceIn(0, (layers.size - 1).coerceAtLeast(0))
+
+    val activeLayer: ProjectLayer
+        get() = layers.getOrElse(safeActiveLayerIndex) { ProjectLayer() }
+
+    /** Compatibility & audio/export view: all strokes from visible layers in z-order. */
+    val strokes: List<ProjectStroke>
+        get() = layers.filter { it.visible }.flatMap { it.strokes }
+
+    fun withActiveLayerStrokes(strokes: List<ProjectStroke>): ProjectFrame {
+        if (layers.isEmpty()) return ProjectFrame(strokes)
+        val idx = safeActiveLayerIndex
+        if (layers[idx].strokes == strokes) return this
+        val next = layers.toMutableList()
+        next[idx] = next[idx].copy(strokes = strokes)
+        return copy(layers = next, activeLayerIndex = idx)
+    }
+
     fun deepCopy(): ProjectFrame = ProjectFrame(
-        strokes = strokes.map { it.copy(points = it.points.toList(), cells = it.cells.toList()) }
+        layers = layers.map { it.deepCopy() },
+        activeLayerIndex = safeActiveLayerIndex
     )
 }
 
@@ -160,15 +205,42 @@ data class MusicProject(
     /** Index of the frame currently shown in the editor. Saved in the project JSON. */
     val selectedFrame: Int = 0
 ) {
-    /** Strokes of the frame the editor is showing. */
+    /** Selected frame object. */
+    val selectedFrameObj: ProjectFrame
+        get() = frames.getOrElse(selectedFrame) { ProjectFrame() }
+
+    /** Strokes of all visible layers in the selected frame. */
     val selectedStrokes: List<ProjectStroke>
         get() = frames.getOrElse(selectedFrame) { ProjectFrame() }.strokes
 
+    /** Active layer of the selected frame. */
+    val selectedActiveLayer: ProjectLayer
+        get() = frames.getOrElse(selectedFrame) { ProjectFrame() }.activeLayer
+
+    /** Strokes of the active layer in the selected frame. */
+    val selectedActiveLayerStrokes: List<ProjectStroke>
+        get() = selectedActiveLayer.strokes
+
     fun withFrameStrokes(index: Int, strokes: List<ProjectStroke>): MusicProject {
-        if (index !in frames.indices || frames[index].strokes == strokes) return this
+        if (index !in frames.indices) return this
+        val updatedFrame = frames[index].withActiveLayerStrokes(strokes)
+        if (updatedFrame == frames[index]) return this
         val next = frames.toMutableList()
-        next[index] = ProjectFrame(strokes)
+        next[index] = updatedFrame
         return copy(frames = next)
+    }
+
+    fun withFrameLayers(
+        index: Int,
+        layers: List<ProjectLayer>,
+        activeLayerIndex: Int = frames.getOrNull(index)?.safeActiveLayerIndex ?: 0
+    ): MusicProject {
+        if (index !in frames.indices) return this
+        val safeLayers = layers.ifEmpty { listOf(ProjectLayer(instrument = selectedInstrument)) }
+        val safeIdx = activeLayerIndex.coerceIn(0, safeLayers.lastIndex)
+        val next = frames.toMutableList()
+        next[index] = ProjectFrame(layers = safeLayers, activeLayerIndex = safeIdx)
+        return copy(frames = next, selectedInstrument = safeLayers[safeIdx].instrument)
     }
 
     /**
@@ -200,7 +272,23 @@ data class MusicProject(
             .put("arpeggio", arpeggio)
         val frameArray = JSONArray()
         frames.forEach { frame ->
-            frameArray.put(JSONObject().put("strokes", strokesToJson(frame.strokes)))
+            val layersArray = JSONArray()
+            frame.layers.forEach { layer ->
+                layersArray.put(
+                    JSONObject()
+                        .put("id", layer.id)
+                        .put("name", layer.name)
+                        .put("instrument", layer.instrument)
+                        .put("visible", layer.visible)
+                        .put("strokes", strokesToJson(layer.strokes))
+                )
+            }
+            frameArray.put(
+                JSONObject()
+                    .put("activeLayerIndex", frame.safeActiveLayerIndex)
+                    .put("layers", layersArray)
+                    .put("strokes", strokesToJson(frame.strokes))
+            )
         }
         return JSONObject()
             .put("version", 2)
@@ -262,7 +350,31 @@ data class MusicProject(
                 frames = buildList {
                     for (i in 0 until frameArray.length()) {
                         val entry = frameArray.optJSONObject(i) ?: continue
-                        add(ProjectFrame(strokesFromJson(entry.optJSONArray("strokes"), legacy = false)))
+                        val layersArray = entry.optJSONArray("layers")
+                        if (layersArray != null && layersArray.length() > 0) {
+                            val parsedLayers = buildList {
+                                for (li in 0 until layersArray.length()) {
+                                    val layerObj = layersArray.optJSONObject(li) ?: continue
+                                    val layerStrokes = strokesFromJson(layerObj.optJSONArray("strokes"), legacy = false)
+                                    val inst = layerObj.optString("instrument").ifBlank {
+                                        layerStrokes.firstOrNull()?.instrument ?: "SF_SOFT_KEY"
+                                    }
+                                    add(
+                                        ProjectLayer(
+                                            id = layerObj.optString("id").ifBlank { UUID.randomUUID().toString() },
+                                            name = layerObj.optString("name").ifBlank { "Layer ${li + 1}" },
+                                            instrument = inst,
+                                            strokes = layerStrokes,
+                                            visible = layerObj.optBoolean("visible", true)
+                                        )
+                                    )
+                                }
+                            }.ifEmpty { listOf(ProjectLayer()) }
+                            val activeIdx = entry.optInt("activeLayerIndex", 0).coerceIn(0, parsedLayers.lastIndex)
+                            add(ProjectFrame(layers = parsedLayers, activeLayerIndex = activeIdx))
+                        } else {
+                            add(ProjectFrame(strokesFromJson(entry.optJSONArray("strokes"), legacy = false)))
+                        }
                     }
                 }.ifEmpty { listOf(ProjectFrame()) }
             } else {

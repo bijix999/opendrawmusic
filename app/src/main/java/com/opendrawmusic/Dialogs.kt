@@ -1,12 +1,14 @@
 package com.opendrawmusic
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,13 +37,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -58,6 +64,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 
 /** Shared horizontal purple slider used by TempoPopup and SettingsPopup. */
 @Composable
@@ -885,6 +893,211 @@ internal fun LibraryDialog(
                         modifier = Modifier.size(88.dp, 48.dp),
                         contentPadding = PaddingValues(0.dp)
                     ) { Text("Close", fontSize = 18.sp, fontWeight = FontWeight.Medium, color = palette.primaryText) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LayerPanelPopup(
+    layers: List<ProjectLayer>,
+    activeLayerIndex: Int,
+    steps: Int,
+    rows: Int,
+    instrumentNameFor: (String) -> String,
+    strokeColorFor: (ProjectStroke) -> Color,
+    onSelectLayer: (Int) -> Unit,
+    onToggleVisible: (Int) -> Unit,
+    onRequestDelete: (Int) -> Unit,
+    onReorderLayer: (Int, Int) -> Unit,
+    onAddLayer: () -> Unit,
+    onImportMidiAsLayer: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val safeActive = activeLayerIndex.coerceIn(0, (layers.size - 1).coerceAtLeast(0))
+    val activeLayer = layers.getOrNull(safeActive)
+    val anyVisible = layers.any { it.visible }
+    val statusText = if (!anyVisible || activeLayer == null) {
+        "No Selection"
+    } else {
+        "Active: ${activeLayer.name} · ${instrumentNameFor(activeLayer.instrument)}"
+    }
+    Popup(
+        alignment = Alignment.TopEnd,
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(focusable = true)
+    ) {
+        Surface(
+            modifier = Modifier
+                .padding(top = 30.dp)
+                .width(280.dp)
+                .heightIn(max = 360.dp),
+            shape = RoundedCornerShape(16.dp),
+            color = palette.surfaceContainer,
+            border = BorderStroke(1.dp, palette.border),
+            shadowElevation = 6.dp
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                Text(
+                    statusText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.textSecondary,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    layers.forEachIndexed { index, layer ->
+                        val isActive = index == safeActive
+                        val currentIndex by rememberUpdatedState(index)
+                        val totalLayers by rememberUpdatedState(layers.size)
+                        var dragAccumulator by remember { mutableFloatStateOf(0f) }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isActive) palette.secondaryContainer else palette.surface)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isActive) palette.primary else palette.border,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clickable { onSelectLayer(index) }
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Canvas(
+                                modifier = Modifier
+                                    .size(32.dp, 22.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(palette.gridBackground)
+                                    .border(0.5.dp, palette.border, RoundedCornerShape(4.dp))
+                            ) {
+                                val cellW = size.width / steps.coerceAtLeast(1)
+                                val cellH = size.height / rows.coerceAtLeast(1)
+                                layer.strokes.forEach { stroke ->
+                                    val color = strokeColorFor(stroke)
+                                    stroke.cells.forEach { cell ->
+                                        val line = cell / steps.coerceAtLeast(1)
+                                        val step = cell % steps.coerceAtLeast(1)
+                                        if (line in 0 until rows && step in 0 until steps) {
+                                            drawRect(
+                                                color = color,
+                                                topLeft = Offset(step * cellW, line * cellH),
+                                                size = Size(cellW.coerceAtLeast(1f), cellH.coerceAtLeast(1f))
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Text(
+                                "${index + 1} · ${instrumentNameFor(layer.instrument)}",
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontSize = 13.sp,
+                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (isActive && palette.isDark) palette.onSecondaryContainer else palette.textPrimary
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onToggleVisible(index) }
+                                    .semantics { contentDescription = if (layer.visible) "Hide ${layer.name}" else "Show ${layer.name}" },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    if (layer.visible) "\uD83D\uDC41" else "\u2298",
+                                    fontSize = 14.sp,
+                                    color = if (layer.visible) palette.primaryText else palette.textSecondary
+                                )
+                            }
+                            val canDelete = layers.size > 1
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .clickable(enabled = canDelete) { onRequestDelete(index) }
+                                    .semantics { contentDescription = "Delete ${layer.name}" },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    "\u2715",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (canDelete) Color(0xFFB3261E) else palette.textSecondary.copy(alpha = 0.35f)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .pointerInput(layer.id) {
+                                        val rowPx = 48.dp.toPx()
+                                        detectVerticalDragGestures(
+                                            onDragStart = { dragAccumulator = 0f },
+                                            onVerticalDrag = { change, dragAmount ->
+                                                change.consume()
+                                                dragAccumulator += dragAmount
+                                                if (dragAccumulator > rowPx && currentIndex < totalLayers - 1) {
+                                                    onReorderLayer(currentIndex, currentIndex + 1)
+                                                    dragAccumulator = 0f
+                                                } else if (dragAccumulator < -rowPx && currentIndex > 0) {
+                                                    onReorderLayer(currentIndex, currentIndex - 1)
+                                                    dragAccumulator = 0f
+                                                }
+                                            }
+                                        )
+                                    }
+                                    .semantics { contentDescription = "Reorder ${layer.name}" },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("\u2261", fontSize = 16.sp, color = palette.textSecondary)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = onAddLayer,
+                        modifier = Modifier.size(40.dp, 36.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = Color.White),
+                        contentPadding = PaddingValues(0.dp)
+                    ) { Text("+", fontSize = 18.sp, fontWeight = FontWeight.Medium) }
+                    Button(
+                        onClick = { onRequestDelete(safeActive) },
+                        enabled = layers.size > 1,
+                        modifier = Modifier.size(40.dp, 36.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.secondaryContainer, contentColor = palette.onSecondaryContainer),
+                        contentPadding = PaddingValues(0.dp)
+                    ) { Text("\u2212", fontSize = 18.sp, fontWeight = FontWeight.Medium) }
+                    Button(
+                        onClick = onImportMidiAsLayer,
+                        modifier = Modifier.weight(1f).height(36.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Text("Import MIDI", maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    }
                 }
             }
         }
