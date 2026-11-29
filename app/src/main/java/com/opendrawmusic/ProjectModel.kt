@@ -39,6 +39,15 @@ fun brushSizeFromSliderFraction(fraction: Float): BrushSize = when {
     else -> BrushSize.LARGE
 }
 
+fun isLandscapeLayout(widthDp: Float, heightDp: Float): Boolean = widthDp > heightDp
+
+fun estimatedLandscapeGridHeightDp(
+    windowHeightDp: Float,
+    readoutDp: Float = 22f,
+    stripDp: Float = 56f,
+    verticalPaddingDp: Float = 16f
+): Float = (windowHeightDp - readoutDp - stripDp - verticalPaddingDp).coerceAtLeast(0f)
+
 /** Step duration in milliseconds: 60 / BPM / 4 * 1000. */
 fun stepDurationMs(bpm: Int): Double = 60_000.0 / bpm.toDouble() / 4.0
 

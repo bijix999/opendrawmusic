@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -66,6 +67,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -392,302 +394,161 @@ class MainActivity : ComponentActivity() {
                 containerColor = palette.primary,
                 contentColor = Color.White
             )
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = horizontalPadding, vertical = 0.dp)
-            ) {
-            Text(
-                "Untitled",
-                modifier = Modifier.fillMaxWidth().height(40.dp).padding(top = 10.dp),
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp),
-                fontWeight = FontWeight.Medium,
-                color = palette.textPrimary
-            )
-            Spacer(Modifier.height(if (compactWidth) 8.dp else (21f * s).dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().height(56.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+            val isLandscape = isLandscapeLayout(maxWidth.value, maxHeight.value)
+            val onCellsPaintedAction: (Set<Int>, List<Pair<Float, Float>>) -> Unit = { cells, points ->
+                selectedRow = (cells.lastOrNull()?.div(project.steps) ?: selectedRow).coerceIn(0, project.rows - 1)
+                if (brushType == "FREE_DRAW" && project.selectedTool == "BRUSH" && cells.isNotEmpty()) {
+                    fadeInCells = cells.toSet()
+                    fadeInAlpha = 0f
+                    fadeInGeneration++
+                }
+                editCells(cells, points)
+            }
+            if (isLandscape) {
                 Row(
                     modifier = Modifier
-                        .width((172f * s).dp)
-                        .height(56.dp)
-                        .shadow(2.dp, RoundedCornerShape(18.dp), ambientColor = Color(0x1F1C1724), spotColor = Color(0x1F1C1724))
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(palette.surface)
-                        .border(1.dp, palette.border, RoundedCornerShape(18.dp)),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .fillMaxSize()
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Button(
-                        onClick = { changeProject(project.copy(bpm = (project.bpm - 5).coerceAtLeast(40))) },
-                        modifier = Modifier.padding(start = (12f * s).dp).size((32f * s).dp, 28.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = primaryButtonColors,
-                        contentPadding = PaddingValues(0.dp)
-                    ) { Text("\u2212", fontSize = (20f * s).coerceAtLeast(16f).sp, fontWeight = FontWeight.Medium, color = Color.White) }
-                    Box(
+                    Column(
                         modifier = Modifier
                             .weight(1f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        EditorGridSection(
+                            displayedPitch = displayedPitch,
+                            liveCells = liveCells,
+                            livePath = livePath,
+                            fadeInCells = fadeInCells,
+                            fadeInAlpha = fadeInAlpha,
+                            onClearFadeIn = {
+                                if (fadeInCells.isNotEmpty()) {
+                                    fadeInAlpha = 1f
+                                    fadeInCells = emptySet()
+                                }
+                            },
+                            onLiveChange = { cells, path -> liveCells = cells; livePath = path },
+                            onCellsPainted = onCellsPaintedAction,
+                            onAdvanceFrame = {
+                                fadeInCells = emptySet()
+                                advanceFrameOnEdge()
+                            },
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            readoutHeight = 20.dp
+                        )
+                        FrameStrip(s = 0.85f, stripHeight = 56.dp)
+                    }
+                    Column(
+                        modifier = Modifier
+                            .width(268.dp)
                             .fillMaxHeight()
-                            .combinedClickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {},
-                                onLongClick = { showTempoPopup = true }
-                            )
-                            .semantics { contentDescription = "BPM ${project.bpm}" },
-                        contentAlignment = Alignment.Center
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            "${project.bpm}",
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            style = MaterialTheme.typography.titleLarge.copy(fontSize = (26f * s).coerceAtLeast(19f).sp),
+                            "Untitled",
+                            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp),
                             fontWeight = FontWeight.Medium,
                             color = palette.textPrimary
                         )
-                    }
-                    Button(
-                        onClick = { changeProject(project.copy(bpm = (project.bpm + 5).coerceAtMost(240))) },
-                        modifier = Modifier.padding(end = (12f * s).dp).size((32f * s).dp, 28.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = primaryButtonColors,
-                        contentPadding = PaddingValues(0.dp)
-                    ) { Text("+", fontSize = (20f * s).coerceAtLeast(16f).sp, fontWeight = FontWeight.Medium, color = Color.White) }
-                }
-                Button(
-                    onClick = { clearProject() },
-                    modifier = Modifier.width((76f * s).dp).height(56.dp),
-                    shape = RoundedCornerShape(28.dp),
-                    colors = primaryButtonColors,
-                    contentPadding = PaddingValues(0.dp)
-                ) { Text("Clear", maxLines = 1, softWrap = false, fontSize = (20f * s).coerceAtLeast(14f).sp, fontWeight = FontWeight.Medium, color = Color.White) }
-                Button(
-                    onClick = { exportPopup = true },
-                    modifier = Modifier.width((128f * s).dp).height(56.dp),
-                    shape = RoundedCornerShape(28.dp),
-                    colors = primaryButtonColors,
-                    contentPadding = PaddingValues(horizontal = (12f * s).dp, vertical = 0.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy((6f * s).dp)
-                    ) {
-                        Image(
-                            painter = painterResource(R.drawable.ic_export_folder),
-                            contentDescription = null,
-                            modifier = Modifier.size((22f * s).coerceAtLeast(16f).dp)
+                        TopControlsRow(
+                            s = 0.8f,
+                            primaryButtonColors = primaryButtonColors,
+                            compact = true,
+                            onOpenTempoPopup = { showTempoPopup = true },
+                            onOpenExportPopup = { exportPopup = true }
                         )
-                        Text("Export", maxLines = 1, softWrap = false, fontSize = (20f * s).coerceAtLeast(14f).sp, fontWeight = FontWeight.Medium, color = Color.White)
+                        EditorToolbarRow(
+                            s = 0.8f,
+                            primaryButtonColors = primaryButtonColors,
+                            compact = true,
+                            loopPlayback = loopPlayback,
+                            onToggleLoop = {
+                                loopPlayback = !loopPlayback
+                                loopPlaybackEnabled = loopPlayback
+                            },
+                            onOpenPicker = { picker = it }
+                        )
+                        BottomRailRow(
+                            s = 0.8f,
+                            primaryButtonColors = primaryButtonColors,
+                            compact = true,
+                            onOpenLibrary = { libraryProjects = savedProjects(); showLibrary = true },
+                            onOpenSettings = { showSettings = true }
+                        )
                     }
                 }
-            }
-            // Toolbar: single row on white pill (422 x 56 scaled, radius 18, gap 5).
-            // Pencil/Eraser toggle, Loop pill, and generic Instrument/Key/Musical Scale labels.
-            Spacer(Modifier.height(if (compactWidth) 8.dp else (21f * s).dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(palette.surface)
-                    .padding(horizontal = (4f * s).dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy((5f * s).dp)
-            ) {
-                Button(
-                    onClick = {
-                        val nextTool = if (project.selectedTool == "BRUSH") "ERASER" else "BRUSH"
-                        changeProject(project.copy(selectedTool = nextTool))
-                    },
-                    colors = primaryButtonColors,
-                    modifier = Modifier.size((44f * s).dp, 40.dp),
-                    shape = RoundedCornerShape(20.dp),
-                    contentPadding = PaddingValues(0.dp)
-                ) {
-                    Image(
-                        painterResource(if (project.selectedTool == "ERASER") R.drawable.ic_eraser else R.drawable.ic_pencil),
-                        contentDescription = if (project.selectedTool == "ERASER") "Eraser" else "Pencil",
-                        modifier = Modifier.size((20f * s).coerceAtLeast(16f).dp),
-                        colorFilter = ColorFilter.tint(Color.White)
-                    )
-                }
-                Button(
-                    onClick = {
-                        loopPlayback = !loopPlayback
-                        loopPlaybackEnabled = loopPlayback
-                    },
-                    modifier = Modifier.size((56f * s).dp, 36.dp),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (loopPlayback) palette.primary else palette.secondaryContainer,
-                        contentColor = if (loopPlayback) Color.White else palette.onSecondaryContainer
-                    ),
-                    contentPadding = PaddingValues(0.dp)
-                ) {
-                    Image(
-                        painterResource(if (loopPlayback) R.drawable.ic_loop_on else R.drawable.ic_loop_off),
-                        contentDescription = if (loopPlayback) "Loop on" else "Loop off",
-                        modifier = Modifier.size((20f * s).coerceAtLeast(16f).dp),
-                        colorFilter = if (!loopPlayback && palette.isDark) ColorFilter.tint(palette.onSecondaryContainer) else null
-                    )
-                }
-                DropdownToolbarButton("Instrument", Modifier.weight(111f), (16f * s).coerceAtLeast(12f).sp) { picker = "instrument" }
-                DropdownToolbarButton("C", Modifier.weight(59f), (16f * s).coerceAtLeast(12f).sp) { picker = "key" }
-                DropdownToolbarButton("Musical Scale", Modifier.weight(132f), (16f * s).coerceAtLeast(12f).sp) { picker = "scale" }
-            }
-            Spacer(Modifier.height(if (compactWidth) 8.dp else (21f * s).dp))
-            Text(
-                if (displayedPitch == null) "Line ${selectedRow + 1}: Unknown" else "Line ${selectedRow + 1}: ${midiNoteName(displayedPitch)}",
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    letterSpacing = 0.25.sp,
-                    color = palette.textPrimary
-                ),
-                modifier = Modifier.height(24.dp)
-            )
-            val displayedFrame = displayedFrameIndex(
-                selectedFrame = project.selectedFrame,
-                frameCount = project.frames.size,
-                isPlaying = isPlaying,
-                playbackFrame = playbackFrame
-            )
-            // Part B: 200 ms linear crossfade when switching frames (auto-advance or manual tap).
-            var currentGridFrame by remember { mutableIntStateOf(displayedFrame) }
-            var outgoingGridFrame by remember { mutableIntStateOf(-1) }
-            var crossfadeOutgoingAlpha by remember { mutableFloatStateOf(0f) }
-            var crossfadeIncomingAlpha by remember { mutableFloatStateOf(1f) }
-            LaunchedEffect(displayedFrame) {
-                if (displayedFrame == currentGridFrame) return@LaunchedEffect
-                outgoingGridFrame = currentGridFrame
-                currentGridFrame = displayedFrame
-                crossfadeOutgoingAlpha = 1f
-                crossfadeIncomingAlpha = 0f
-                val startNs = System.nanoTime()
-                while (true) {
-                    val finished = withFrameNanos { nowNs ->
-                        val elapsedMs = ((nowNs - startNs) / 1_000_000L).coerceAtLeast(0L)
-                        val (outA, inA) = frameCrossfadeAlphas(elapsedMs)
-                        crossfadeOutgoingAlpha = outA
-                        crossfadeIncomingAlpha = inA
-                        elapsedMs >= FRAME_CROSSFADE_DURATION_MS
-                    }
-                    if (finished) break
-                }
-                outgoingGridFrame = -1
-                crossfadeOutgoingAlpha = 0f
-                crossfadeIncomingAlpha = 1f
-            }
-            val displayedStrokes = project.frames.getOrElse(displayedFrame) { ProjectFrame() }.strokes
-            val outgoingStrokes = if (outgoingGridFrame in project.frames.indices && crossfadeOutgoingAlpha > 0f) {
-                project.frames[outgoingGridFrame].strokes
             } else {
-                emptyList()
-            }
-            GridCanvas(
-                project = project,
-                strokes = displayedStrokes,
-                outgoingStrokes = outgoingStrokes,
-                outgoingAlpha = crossfadeOutgoingAlpha,
-                incomingAlpha = crossfadeIncomingAlpha,
-                fadeInCells = fadeInCells,
-                fadeInAlpha = fadeInAlpha,
-                frameIndex = displayedFrame,
-                playheadStep = if (playheadStepPosition >= 0f) playheadStepPosition else playColumn.toFloat(),
-                liveCells = liveCells,
-                livePath = livePath,
-                onStrokeStart = {
-                    if (fadeInCells.isNotEmpty()) {
-                        fadeInAlpha = 1f
-                        fadeInCells = emptySet()
-                    }
-                },
-                onLiveChange = { cells, path -> liveCells = cells; livePath = path },
-                onCellsPainted = { cells, points ->
-                    selectedRow = (cells.lastOrNull()?.div(project.steps) ?: selectedRow).coerceIn(0, project.rows - 1)
-                    if (brushType == "FREE_DRAW" && project.selectedTool == "BRUSH" && cells.isNotEmpty()) {
-                        fadeInCells = cells.toSet()
-                        fadeInAlpha = 0f
-                        fadeInGeneration++
-                    }
-                    editCells(cells, points)
-                },
-                onAdvanceFrame = {
-                    fadeInCells = emptySet()
-                    advanceFrameOnEdge()
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .clip(RoundedCornerShape(14.dp))
-            )
-            Spacer(Modifier.height(if (compactWidth) 8.dp else (21f * s).dp))
-            FrameStrip(s)
-            Spacer(Modifier.height(if (compactWidth) 8.dp else (21f * s).dp))
-            // Figma bottom rail: 422 x 74 scaled, radius 18, bg #FFFFFF.
-            // Undo (44), Redo (44), Save to library (140), Library (82), Settings (80, #E9DDF9).
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(74.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(palette.surface)
-                    .padding(horizontal = (4f * s).dp),
-                horizontalArrangement = Arrangement.spacedBy((6f * s).dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Button(
-                    onClick = { undo() },
-                    enabled = frameHistory.canUndo(project.selectedFrame),
-                    colors = primaryButtonColors,
-                    modifier = Modifier.weight(44f).height(56.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(0.dp)
-                ) { Image(painterResource(R.drawable.ic_undo), null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Color.White)) }
-                Button(
-                    onClick = { redo() },
-                    enabled = frameHistory.canRedo(project.selectedFrame),
-                    colors = primaryButtonColors,
-                    modifier = Modifier.weight(44f).height(56.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(0.dp)
-                ) { Image(painterResource(R.drawable.ic_redo), null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Color.White)) }
-                Button(
-                    onClick = { saveProject() },
-                    colors = primaryButtonColors,
-                    modifier = Modifier.weight(140f).height(56.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = (8f * s).dp)
-                ) { Text("Save to library", maxLines = 1, softWrap = false, fontSize = (18f * s).coerceAtLeast(13f).sp, fontWeight = FontWeight.Medium, color = Color.White) }
-                Button(
-                    onClick = { libraryProjects = savedProjects(); showLibrary = true },
-                    colors = primaryButtonColors,
-                    modifier = Modifier.weight(82f).height(56.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = (8f * s).dp)
-                ) { Text("Library", maxLines = 1, softWrap = false, fontSize = (18f * s).coerceAtLeast(13f).sp, fontWeight = FontWeight.Medium, color = Color.White) }
-                Button(
-                    onClick = { showSettings = true },
-                    modifier = Modifier.weight(80f).height(56.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(0.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.secondaryContainer,
-                        contentColor = palette.onSecondaryContainer
-                    )
+                val sectionGap = if (compactWidth) 8.dp else (21f * s).dp
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = horizontalPadding, vertical = 0.dp)
                 ) {
-                    Image(
-                        painterResource(R.drawable.ic_settings),
-                        null,
-                        Modifier.size(22.dp),
-                        colorFilter = if (palette.isDark) ColorFilter.tint(palette.onSecondaryContainer) else null
+                    Text(
+                        "Untitled",
+                        modifier = Modifier.fillMaxWidth().height(40.dp).padding(top = 10.dp),
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp),
+                        fontWeight = FontWeight.Medium,
+                        color = palette.textPrimary
+                    )
+                    Spacer(Modifier.height(sectionGap))
+                    TopControlsRow(
+                        s = s,
+                        primaryButtonColors = primaryButtonColors,
+                        compact = false,
+                        onOpenTempoPopup = { showTempoPopup = true },
+                        onOpenExportPopup = { exportPopup = true }
+                    )
+                    Spacer(Modifier.height(sectionGap))
+                    EditorToolbarRow(
+                        s = s,
+                        primaryButtonColors = primaryButtonColors,
+                        compact = false,
+                        loopPlayback = loopPlayback,
+                        onToggleLoop = {
+                            loopPlayback = !loopPlayback
+                            loopPlaybackEnabled = loopPlayback
+                        },
+                        onOpenPicker = { picker = it }
+                    )
+                    Spacer(Modifier.height(sectionGap))
+                    EditorGridSection(
+                        displayedPitch = displayedPitch,
+                        liveCells = liveCells,
+                        livePath = livePath,
+                        fadeInCells = fadeInCells,
+                        fadeInAlpha = fadeInAlpha,
+                        onClearFadeIn = {
+                            if (fadeInCells.isNotEmpty()) {
+                                fadeInAlpha = 1f
+                                fadeInCells = emptySet()
+                            }
+                        },
+                        onLiveChange = { cells, path -> liveCells = cells; livePath = path },
+                        onCellsPainted = onCellsPaintedAction,
+                        onAdvanceFrame = {
+                            fadeInCells = emptySet()
+                            advanceFrameOnEdge()
+                        },
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        readoutHeight = 24.dp
+                    )
+                    Spacer(Modifier.height(sectionGap))
+                    FrameStrip(s)
+                    Spacer(Modifier.height(sectionGap))
+                    BottomRailRow(
+                        s = s,
+                        primaryButtonColors = primaryButtonColors,
+                        compact = false,
+                        onOpenLibrary = { libraryProjects = savedProjects(); showLibrary = true },
+                        onOpenSettings = { showSettings = true }
                     )
                 }
             }
-        }
         picker?.let { kind ->
             when (kind) {
                 "instrument" -> InstrumentPickerDialog(
@@ -842,7 +703,410 @@ class MainActivity : ComponentActivity() {
      */
     @OptIn(ExperimentalFoundationApi::class)
     @Composable
-    private fun FrameStrip(s: Float = 1f) {
+    private fun TopControlsRow(
+        s: Float,
+        primaryButtonColors: ButtonColors,
+        compact: Boolean,
+        onOpenTempoPopup: () -> Unit,
+        onOpenExportPopup: () -> Unit
+    ) {
+        val palette = LocalAppPalette.current
+        val rowHeight = if (compact) 48.dp else 56.dp
+        val corner = if (compact) 16.dp else 18.dp
+        val btnRadius = if (compact) 24.dp else 28.dp
+        val stepBtnSize = if (compact) 24.dp else (32f * s).dp
+        val stepBtnHeight = if (compact) 24.dp else 28.dp
+        val bpmTextSize = if (compact) 18.sp else (26f * s).coerceAtLeast(19f).sp
+        val actionTextSize = if (compact) 13.sp else (20f * s).coerceAtLeast(14f).sp
+        Row(
+            modifier = Modifier.fillMaxWidth().height(rowHeight),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (compact) Arrangement.spacedBy(6.dp) else Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = (if (compact) Modifier.weight(1.35f) else Modifier.width((172f * s).dp))
+                    .height(rowHeight)
+                    .shadow(2.dp, RoundedCornerShape(corner), ambientColor = Color(0x1F1C1724), spotColor = Color(0x1F1C1724))
+                    .clip(RoundedCornerShape(corner))
+                    .background(palette.surface)
+                    .border(1.dp, palette.border, RoundedCornerShape(corner)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Button(
+                    onClick = { changeProject(project.copy(bpm = (project.bpm - 5).coerceAtLeast(40))) },
+                    modifier = Modifier.padding(start = if (compact) 6.dp else (12f * s).dp).size(stepBtnSize, stepBtnHeight),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = primaryButtonColors,
+                    contentPadding = PaddingValues(0.dp)
+                ) { Text("\u2212", fontSize = if (compact) 15.sp else (20f * s).coerceAtLeast(16f).sp, fontWeight = FontWeight.Medium, color = Color.White) }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .combinedClickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                            onLongClick = onOpenTempoPopup
+                        )
+                        .semantics { contentDescription = "BPM ${project.bpm}" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "${project.bpm}",
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        style = MaterialTheme.typography.titleLarge.copy(fontSize = bpmTextSize),
+                        fontWeight = FontWeight.Medium,
+                        color = palette.textPrimary
+                    )
+                }
+                Button(
+                    onClick = { changeProject(project.copy(bpm = (project.bpm + 5).coerceAtMost(240))) },
+                    modifier = Modifier.padding(end = if (compact) 6.dp else (12f * s).dp).size(stepBtnSize, stepBtnHeight),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = primaryButtonColors,
+                    contentPadding = PaddingValues(0.dp)
+                ) { Text("+", fontSize = if (compact) 15.sp else (20f * s).coerceAtLeast(16f).sp, fontWeight = FontWeight.Medium, color = Color.White) }
+            }
+            Button(
+                onClick = { clearProject() },
+                modifier = (if (compact) Modifier.weight(0.75f) else Modifier.width((76f * s).dp)).height(rowHeight),
+                shape = RoundedCornerShape(btnRadius),
+                colors = primaryButtonColors,
+                contentPadding = PaddingValues(0.dp)
+            ) { Text("Clear", maxLines = 1, softWrap = false, fontSize = actionTextSize, fontWeight = FontWeight.Medium, color = Color.White) }
+            Button(
+                onClick = onOpenExportPopup,
+                modifier = (if (compact) Modifier.weight(1.05f) else Modifier.width((128f * s).dp)).height(rowHeight),
+                shape = RoundedCornerShape(btnRadius),
+                colors = primaryButtonColors,
+                contentPadding = PaddingValues(horizontal = if (compact) 8.dp else (12f * s).dp, vertical = 0.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else (6f * s).dp)
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_export_folder),
+                        contentDescription = null,
+                        modifier = Modifier.size(if (compact) 16.dp else (22f * s).coerceAtLeast(16f).dp)
+                    )
+                    Text("Export", maxLines = 1, softWrap = false, fontSize = actionTextSize, fontWeight = FontWeight.Medium, color = Color.White)
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun EditorToolbarRow(
+        s: Float,
+        primaryButtonColors: ButtonColors,
+        compact: Boolean,
+        loopPlayback: Boolean,
+        onToggleLoop: () -> Unit,
+        onOpenPicker: (String) -> Unit
+    ) {
+        val palette = LocalAppPalette.current
+        val toolButton: @Composable (Dp, Dp) -> Unit = { w, h ->
+            Button(
+                onClick = {
+                    val nextTool = if (project.selectedTool == "BRUSH") "ERASER" else "BRUSH"
+                    changeProject(project.copy(selectedTool = nextTool))
+                },
+                colors = primaryButtonColors,
+                modifier = Modifier.size(w, h),
+                shape = RoundedCornerShape(20.dp),
+                contentPadding = PaddingValues(0.dp)
+            ) {
+                Image(
+                    painterResource(if (project.selectedTool == "ERASER") R.drawable.ic_eraser else R.drawable.ic_pencil),
+                    contentDescription = if (project.selectedTool == "ERASER") "Eraser" else "Pencil",
+                    modifier = Modifier.size(if (compact) 16.dp else (20f * s).coerceAtLeast(16f).dp),
+                    colorFilter = ColorFilter.tint(Color.White)
+                )
+            }
+        }
+        val loopButton: @Composable (Dp, Dp) -> Unit = { w, h ->
+            Button(
+                onClick = onToggleLoop,
+                modifier = Modifier.size(w, h),
+                shape = RoundedCornerShape(18.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (loopPlayback) palette.primary else palette.secondaryContainer,
+                    contentColor = if (loopPlayback) Color.White else palette.onSecondaryContainer
+                ),
+                contentPadding = PaddingValues(0.dp)
+            ) {
+                Image(
+                    painterResource(if (loopPlayback) R.drawable.ic_loop_on else R.drawable.ic_loop_off),
+                    contentDescription = if (loopPlayback) "Loop on" else "Loop off",
+                    modifier = Modifier.size(if (compact) 16.dp else (20f * s).coerceAtLeast(16f).dp),
+                    colorFilter = if (!loopPlayback && palette.isDark) ColorFilter.tint(palette.onSecondaryContainer) else null
+                )
+            }
+        }
+        if (compact) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.surface)
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    toolButton(40.dp, 36.dp)
+                    loopButton(48.dp, 34.dp)
+                    DropdownToolbarButton("Instrument", Modifier.weight(1f), 13.sp) { onOpenPicker("instrument") }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.surface)
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    DropdownToolbarButton("C", Modifier.weight(0.45f), 13.sp) { onOpenPicker("key") }
+                    DropdownToolbarButton("Musical Scale", Modifier.weight(1f), 13.sp) { onOpenPicker("scale") }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(palette.surface)
+                    .padding(horizontal = (4f * s).dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy((5f * s).dp)
+            ) {
+                toolButton((44f * s).dp, 40.dp)
+                loopButton((56f * s).dp, 36.dp)
+                DropdownToolbarButton("Instrument", Modifier.weight(111f), (16f * s).coerceAtLeast(12f).sp) { onOpenPicker("instrument") }
+                DropdownToolbarButton("C", Modifier.weight(59f), (16f * s).coerceAtLeast(12f).sp) { onOpenPicker("key") }
+                DropdownToolbarButton("Musical Scale", Modifier.weight(132f), (16f * s).coerceAtLeast(12f).sp) { onOpenPicker("scale") }
+            }
+        }
+    }
+
+    @Composable
+    private fun EditorGridSection(
+        displayedPitch: Int?,
+        liveCells: Set<Int>,
+        livePath: List<Offset>,
+        fadeInCells: Set<Int>,
+        fadeInAlpha: Float,
+        onClearFadeIn: () -> Unit,
+        onLiveChange: (Set<Int>, List<Offset>) -> Unit,
+        onCellsPainted: (Set<Int>, List<Pair<Float, Float>>) -> Unit,
+        onAdvanceFrame: () -> Unit,
+        modifier: Modifier = Modifier,
+        readoutHeight: Dp = 24.dp
+    ) {
+        val palette = LocalAppPalette.current
+        Column(modifier = modifier) {
+            Text(
+                if (displayedPitch == null) "Line ${selectedRow + 1}: Unknown" else "Line ${selectedRow + 1}: ${midiNoteName(displayedPitch)}",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.25.sp,
+                    color = palette.textPrimary
+                ),
+                modifier = Modifier.height(readoutHeight)
+            )
+            val displayedFrame = displayedFrameIndex(
+                selectedFrame = project.selectedFrame,
+                frameCount = project.frames.size,
+                isPlaying = isPlaying,
+                playbackFrame = playbackFrame
+            )
+            var currentGridFrame by remember { mutableIntStateOf(displayedFrame) }
+            var outgoingGridFrame by remember { mutableIntStateOf(-1) }
+            var crossfadeOutgoingAlpha by remember { mutableFloatStateOf(0f) }
+            var crossfadeIncomingAlpha by remember { mutableFloatStateOf(1f) }
+            LaunchedEffect(displayedFrame) {
+                if (displayedFrame == currentGridFrame) return@LaunchedEffect
+                outgoingGridFrame = currentGridFrame
+                currentGridFrame = displayedFrame
+                crossfadeOutgoingAlpha = 1f
+                crossfadeIncomingAlpha = 0f
+                val startNs = System.nanoTime()
+                while (true) {
+                    val finished = withFrameNanos { nowNs ->
+                        val elapsedMs = ((nowNs - startNs) / 1_000_000L).coerceAtLeast(0L)
+                        val (outA, inA) = frameCrossfadeAlphas(elapsedMs)
+                        crossfadeOutgoingAlpha = outA
+                        crossfadeIncomingAlpha = inA
+                        elapsedMs >= FRAME_CROSSFADE_DURATION_MS
+                    }
+                    if (finished) break
+                }
+                outgoingGridFrame = -1
+                crossfadeOutgoingAlpha = 0f
+                crossfadeIncomingAlpha = 1f
+            }
+            val displayedStrokes = project.frames.getOrElse(displayedFrame) { ProjectFrame() }.strokes
+            val outgoingStrokes = if (outgoingGridFrame in project.frames.indices && crossfadeOutgoingAlpha > 0f) {
+                project.frames[outgoingGridFrame].strokes
+            } else {
+                emptyList()
+            }
+            GridCanvas(
+                project = project,
+                strokes = displayedStrokes,
+                outgoingStrokes = outgoingStrokes,
+                outgoingAlpha = crossfadeOutgoingAlpha,
+                incomingAlpha = crossfadeIncomingAlpha,
+                fadeInCells = fadeInCells,
+                fadeInAlpha = fadeInAlpha,
+                frameIndex = displayedFrame,
+                playheadStep = if (playheadStepPosition >= 0f) playheadStepPosition else playColumn.toFloat(),
+                liveCells = liveCells,
+                livePath = livePath,
+                onStrokeStart = onClearFadeIn,
+                onLiveChange = onLiveChange,
+                onCellsPainted = onCellsPainted,
+                onAdvanceFrame = onAdvanceFrame,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+            )
+        }
+    }
+
+    @Composable
+    private fun BottomRailRow(
+        s: Float,
+        primaryButtonColors: ButtonColors,
+        compact: Boolean,
+        onOpenLibrary: () -> Unit,
+        onOpenSettings: () -> Unit
+    ) {
+        val palette = LocalAppPalette.current
+        val undoButton: @Composable (Modifier, Dp) -> Unit = { mod, h ->
+            Button(
+                onClick = { undo() },
+                enabled = frameHistory.canUndo(project.selectedFrame),
+                colors = primaryButtonColors,
+                modifier = mod.height(h),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(0.dp)
+            ) { Image(painterResource(R.drawable.ic_undo), null, Modifier.size(if (compact) 18.dp else 20.dp), colorFilter = ColorFilter.tint(Color.White)) }
+        }
+        val redoButton: @Composable (Modifier, Dp) -> Unit = { mod, h ->
+            Button(
+                onClick = { redo() },
+                enabled = frameHistory.canRedo(project.selectedFrame),
+                colors = primaryButtonColors,
+                modifier = mod.height(h),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(0.dp)
+            ) { Image(painterResource(R.drawable.ic_redo), null, Modifier.size(if (compact) 18.dp else 20.dp), colorFilter = ColorFilter.tint(Color.White)) }
+        }
+        val saveButton: @Composable (Modifier, Dp, TextStyle) -> Unit = { mod, h, style ->
+            Button(
+                onClick = { saveProject() },
+                colors = primaryButtonColors,
+                modifier = mod.height(h),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = if (compact) 6.dp else (8f * s).dp)
+            ) { Text("Save to library", maxLines = 1, softWrap = false, style = style, color = Color.White) }
+        }
+        val libraryButton: @Composable (Modifier, Dp, TextStyle) -> Unit = { mod, h, style ->
+            Button(
+                onClick = onOpenLibrary,
+                colors = primaryButtonColors,
+                modifier = mod.height(h),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = if (compact) 6.dp else (8f * s).dp)
+            ) { Text("Library", maxLines = 1, softWrap = false, style = style, color = Color.White) }
+        }
+        val settingsButton: @Composable (Modifier, Dp) -> Unit = { mod, h ->
+            Button(
+                onClick = onOpenSettings,
+                modifier = mod.height(h),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(0.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = palette.secondaryContainer,
+                    contentColor = palette.onSecondaryContainer
+                )
+            ) {
+                Image(
+                    painterResource(R.drawable.ic_settings),
+                    null,
+                    Modifier.size(if (compact) 19.dp else 22.dp),
+                    colorFilter = if (palette.isDark) ColorFilter.tint(palette.onSecondaryContainer) else null
+                )
+            }
+        }
+        if (compact) {
+            val labelStyle = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.surface)
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    undoButton(Modifier.weight(1f), 44.dp)
+                    redoButton(Modifier.weight(1f), 44.dp)
+                    settingsButton(Modifier.weight(1f), 44.dp)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.surface)
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    saveButton(Modifier.weight(1.55f), 44.dp, labelStyle)
+                    libraryButton(Modifier.weight(1f), 44.dp, labelStyle)
+                }
+            }
+        } else {
+            val labelStyle = MaterialTheme.typography.labelLarge.copy(
+                fontSize = (18f * s).coerceAtLeast(13f).sp,
+                fontWeight = FontWeight.Medium
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(74.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(palette.surface)
+                    .padding(horizontal = (4f * s).dp),
+                horizontalArrangement = Arrangement.spacedBy((6f * s).dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                undoButton(Modifier.weight(44f), 56.dp)
+                redoButton(Modifier.weight(44f), 56.dp)
+                saveButton(Modifier.weight(140f), 56.dp, labelStyle)
+                libraryButton(Modifier.weight(82f), 56.dp, labelStyle)
+                settingsButton(Modifier.weight(80f), 56.dp)
+            }
+        }
+    }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    @Composable
+    private fun FrameStrip(s: Float = 1f, stripHeight: Dp = 70.dp) {
         val palette = LocalAppPalette.current
         val highlight = displayedFrameIndex(
             selectedFrame = project.selectedFrame,
@@ -851,16 +1115,18 @@ class MainActivity : ComponentActivity() {
             playbackFrame = playbackFrame
         )
         val canDelete = project.frames.size > 1
+        val corner = if (stripHeight < 64.dp) 14.dp else 18.dp
+        val iconSize = if (stripHeight < 64.dp) 22.dp else (32f * s).coerceAtLeast(24f).dp
         Row(
-            modifier = Modifier.fillMaxWidth().height(70.dp),
+            modifier = Modifier.fillMaxWidth().height(stripHeight),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy((8f * s).dp)
         ) {
             LazyRow(
                 modifier = Modifier
                     .weight(1f)
-                    .height(70.dp)
-                    .clip(RoundedCornerShape(18.dp))
+                    .height(stripHeight)
+                    .clip(RoundedCornerShape(corner))
                     .background(palette.surface)
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -906,7 +1172,7 @@ class MainActivity : ComponentActivity() {
                     Box(
                         modifier = Modifier
                             .width(88.dp)
-                            .height(62.dp)
+                            .height((stripHeight - 8.dp).coerceAtLeast(40.dp))
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (palette.isDark) palette.surface else palette.background)
                             .border(1.dp, palette.border, RoundedCornerShape(8.dp))
@@ -915,27 +1181,27 @@ class MainActivity : ComponentActivity() {
             }
             Box(
                 modifier = Modifier
-                    .width((78f * s).coerceAtLeast(54f).dp)
-                    .height(70.dp)
-                    .clip(RoundedCornerShape(18.dp))
+                    .width((78f * s).coerceAtLeast(50f).dp)
+                    .height(stripHeight)
+                    .clip(RoundedCornerShape(corner))
                     .background(palette.primary)
                     .semantics { contentDescription = "Add frame" }
                     .clickable { addFrame() },
                 contentAlignment = Alignment.Center
             ) {
-                Image(painterResource(R.drawable.ic_add_layer), null, Modifier.size((32f * s).coerceAtLeast(24f).dp))
+                Image(painterResource(R.drawable.ic_add_layer), null, Modifier.size(iconSize))
             }
             Box(
                 modifier = Modifier
-                    .width((70f * s).coerceAtLeast(54f).dp)
-                    .height(70.dp)
-                    .clip(RoundedCornerShape(18.dp))
+                    .width((70f * s).coerceAtLeast(50f).dp)
+                    .height(stripHeight)
+                    .clip(RoundedCornerShape(corner))
                     .background(palette.primary)
                     .semantics { contentDescription = if (isPlaying) "Stop" else "Play" }
                     .clickable { if (isPlaying) stopPlayback() else startPlayback() },
                 contentAlignment = Alignment.Center
             ) {
-                Image(painterResource(R.drawable.ic_play), null, Modifier.size((32f * s).coerceAtLeast(24f).dp))
+                Image(painterResource(R.drawable.ic_play), null, Modifier.size(iconSize))
             }
         }
         if (confirmDeleteFrame in project.frames.indices) {
