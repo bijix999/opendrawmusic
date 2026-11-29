@@ -780,6 +780,7 @@ internal fun SettingsPopup(
 internal fun LibraryDialog(
     savedProjects: List<MusicProject>,
     onDismiss: () -> Unit,
+    onImportMidi: (() -> Unit)? = null,
     onLoad: (MusicProject) -> Unit
 ) {
     val palette = LocalAppPalette.current
@@ -867,7 +868,18 @@ internal fun LibraryDialog(
                     }
                 }
                 Spacer(Modifier.height(12.dp))
-                Box(modifier = Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.CenterEnd) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    horizontalArrangement = if (onImportMidi != null) Arrangement.SpaceBetween else Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onImportMidi != null) {
+                        TextButton(
+                            onClick = onImportMidi,
+                            modifier = Modifier.height(48.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+                        ) { Text("Import MIDI", fontSize = 18.sp, fontWeight = FontWeight.Medium, color = palette.primaryText) }
+                    }
                     TextButton(
                         onClick = onDismiss,
                         modifier = Modifier.size(88.dp, 48.dp),

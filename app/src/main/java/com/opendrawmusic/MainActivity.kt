@@ -157,6 +157,10 @@ class MainActivity : ComponentActivity() {
         if (uri != null) addUserSoundFont(uri)
     }
 
+    private val importMidiLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importMidiFromUri(uri)
+    }
+
     init {
         System.loadLibrary("opendrawmusic-native")
     }
@@ -611,7 +615,19 @@ class MainActivity : ComponentActivity() {
             )
         }
         if (showLibrary) {
-            LibraryDialog(libraryProjects, { showLibrary = false }) { selected -> loadProject(selected); showLibrary = false; status = "Loaded ${selected.title}" }
+            LibraryDialog(
+                savedProjects = libraryProjects,
+                onDismiss = { showLibrary = false },
+                onImportMidi = {
+                    showLibrary = false
+                    importMidiLauncher.launch(arrayOf("audio/midi", "audio/x-midi", "application/x-midi", "*/*"))
+                },
+                onLoad = { selected ->
+                    loadProject(selected)
+                    showLibrary = false
+                    status = "Loaded ${selected.title}"
+                }
+            )
         }
         if (showSoundFonts) {
             val loadedEntries = remember(soundFontRevision) { loadedSoundFonts.values.map { it.entry } }
@@ -2246,6 +2262,26 @@ class MainActivity : ComponentActivity() {
             status = "Import failed: ${error.message ?: "I/O error"}"
         } catch (error: JSONException) {
             status = "Import failed: invalid project JSON (${error.message ?: "parse error"})"
+        }
+    }
+
+    private fun importMidiFromUri(uri: Uri) {
+        try {
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: run { status = "MIDI import failed: file could not be opened"; return }
+            val rawName = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.')?.trim().orEmpty()
+            val title = rawName.ifBlank { "Imported MIDI" }
+            val result = MidiImporter.import(bytes, title = title, instrumentOptions = instrumentOptions)
+            loadProject(result.project)
+            status = if (result.skippedNotes > 0) {
+                "Imported ${result.importedNotes} notes (${result.skippedNotes} out of range skipped)"
+            } else {
+                "Imported ${result.importedNotes} notes (${result.project.frames.size} frames)"
+            }
+        } catch (error: IOException) {
+            status = "MIDI import failed: ${error.message ?: "I/O error"}"
+        } catch (error: IllegalArgumentException) {
+            status = "MIDI import failed: ${error.message ?: "invalid MIDI file"}"
         }
     }
 
