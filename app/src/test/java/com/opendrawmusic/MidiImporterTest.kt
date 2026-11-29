@@ -44,8 +44,8 @@ class MidiImporterTest {
             writeVarLen(0)
             write(12)
             write(80)
-            // Note at tick 24 * 24 = 576 (step 24 -> frame 1, localStep 0): E4 (MIDI 64)
-            writeVarLen(480)
+            // Note at tick 24 * 32 = 768 (step 32 -> frame 1, localStep 0): E4 (MIDI 64)
+            writeVarLen(672)
             write(64)
             write(100)
             writeEndOfTrack()
@@ -56,11 +56,34 @@ class MidiImporterTest {
         assertEquals(200, result.project.bpm)
         assertEquals(48, result.project.rootMidi)
         assertEquals("CHROMATIC", result.project.scale)
+        assertEquals(DEFAULT_STEPS, result.project.steps)
+        assertEquals(PITCH_LINES, result.project.rows)
         assertEquals(2, result.project.frames.size)
         assertEquals(3, result.importedNotes)
         assertEquals(1, result.skippedNotes)
         assertEquals(2, result.project.frames[0].strokes.first().cells.size)
         assertEquals(1, result.project.frames[1].strokes.first().cells.size)
+    }
+
+    @Test
+    fun `imports extended high and low notes onto 48-row grid`() {
+        val track = buildTrack {
+            // Note at step 0: A#6 (MIDI 94, line 1 in top extension of 48-row chromatic grid)
+            writeVarLen(0)
+            write(0x90)
+            write(94)
+            write(100)
+            // Note at step 1: F#2 (MIDI 42, line 48 in bottom extension of 48-row chromatic grid)
+            writeVarLen(24)
+            write(42)
+            write(100)
+            writeEndOfTrack()
+        }
+        val smf = buildSmf(format = 0, tpq = 96, tracks = listOf(track))
+        val result = MidiImporter.import(smf, title = "Extended Range")
+        assertEquals(2, result.importedNotes)
+        assertEquals(0, result.skippedNotes)
+        assertEquals(listOf(0 * DEFAULT_STEPS + 0, 47 * DEFAULT_STEPS + 1), result.project.frames[0].strokes.first().cells)
     }
 
     @Test(expected = IllegalArgumentException::class)

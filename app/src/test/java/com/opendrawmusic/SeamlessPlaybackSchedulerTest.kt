@@ -23,6 +23,8 @@ class SeamlessPlaybackSchedulerTest {
     fun samePitchConsecutiveStepsStayHeldWithoutReattack() {
         // Line 25 (0-based row 24 = C4/MIDI 60) on steps 0, 1, 2
         val project = MusicProject(
+            steps = 24,
+            rows = LEGACY_PITCH_LINES,
             frames = listOf(
                 ProjectFrame(listOf(stroke("SF_SOFT_KEY", 24 * 24 + 0, 24 * 24 + 1, 24 * 24 + 2)))
             )
@@ -56,6 +58,8 @@ class SeamlessPlaybackSchedulerTest {
         val cellStep0 = 24 * 24 + 0
         val cellStep23 = 24 * 24 + 23
         val project = MusicProject(
+            steps = 24,
+            rows = LEGACY_PITCH_LINES,
             frames = listOf(
                 ProjectFrame(listOf(stroke("SF_SOFT_KEY", cellStep0, cellStep23))),
                 ProjectFrame(listOf(stroke("SF_SOFT_KEY", cellStep0, cellStep23)))
@@ -93,6 +97,8 @@ class SeamlessPlaybackSchedulerTest {
     fun differentPitchConsecutiveStepsProduceSeparateOnsets() {
         // Step 0: line 25 (MIDI 60), Step 1: line 23 (MIDI 62), Step 2: line 21 (MIDI 64)
         val project = MusicProject(
+            steps = 24,
+            rows = LEGACY_PITCH_LINES,
             frames = listOf(
                 ProjectFrame(listOf(
                     stroke("SF_SOFT_KEY", 24 * 24 + 0, 22 * 24 + 1, 20 * 24 + 2)

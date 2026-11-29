@@ -2,8 +2,6 @@ package com.opendrawmusic
 
 import kotlin.math.roundToInt
 
-private const val GRID_STEPS = 24
-
 data class MidiImportResult(
     val project: MusicProject,
     val importedNotes: Int,
@@ -154,11 +152,13 @@ object MidiImporter {
         notes: List<ParsedNote>,
         division: Int,
         rootMidi: Int,
-        scaleId: String
+        scaleId: String,
+        steps: Int = DEFAULT_STEPS,
+        rows: Int = PITCH_LINES
     ): Triple<Map<Int, List<Int>>, Int, Int> {
         val pitchToLine = buildMap<Int, Int> {
-            for (line in 1..PITCH_LINES) {
-                val midi = midiForLine(line, rootMidi, scaleId) ?: continue
+            for (line in 1..rows) {
+                val midi = midiForLine(line, rootMidi, scaleId, rows) ?: continue
                 putIfAbsent(midi, line)
             }
         }
@@ -174,14 +174,14 @@ object MidiImporter {
                 continue
             }
             val globalStep = (noteEvent.tick.toDouble() / ticksPerStep).roundToInt().coerceAtLeast(0)
-            val frameOffset = globalStep / GRID_STEPS
-            val localStep = globalStep % GRID_STEPS
-            val cell = (line - 1) * GRID_STEPS + localStep
+            val frameOffset = globalStep / steps
+            val localStep = globalStep % steps
+            val cell = (line - 1) * steps + localStep
             cellsByOffset.getOrPut(frameOffset) { linkedSetOf() }.add(cell)
             importedNotes++
         }
         if (importedNotes == 0) {
-            throw IllegalArgumentException("No notes fit within the 36-line pitch range")
+            throw IllegalArgumentException("No notes fit within the ${rows}-line pitch range")
         }
         return Triple(cellsByOffset.mapValues { it.value.toList() }, importedNotes, skippedNotes)
     }
@@ -195,7 +195,7 @@ object MidiImporter {
         val rootMidi = 48
         val scaleId = "CHROMATIC"
         val (cellsByOffset, importedNotes, skippedNotes) =
-            mapNotesByFrameOffset(parsed.melodicTrack.notes, parsed.division, rootMidi, scaleId)
+            mapNotesByFrameOffset(parsed.melodicTrack.notes, parsed.division, rootMidi, scaleId, DEFAULT_STEPS, PITCH_LINES)
 
         val maxFrameIndex = cellsByOffset.keys.maxOrNull() ?: 0
         val frameCount = (maxFrameIndex + 1).coerceAtLeast(1)
@@ -235,7 +235,14 @@ object MidiImporter {
     ): MidiLayerImportResult {
         val parsed = parseSmf(bytes, instrumentOptions)
         val (cellsByOffset, importedNotes, skippedNotes) =
-            mapNotesByFrameOffset(parsed.melodicTrack.notes, parsed.division, project.rootMidi, project.scale)
+            mapNotesByFrameOffset(
+                parsed.melodicTrack.notes,
+                parsed.division,
+                project.rootMidi,
+                project.scale,
+                project.steps,
+                project.rows
+            )
 
         val startFrame = project.selectedFrame.coerceAtLeast(0)
         val layersByFrame = sortedMapOf<Int, ProjectLayer>()

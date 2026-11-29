@@ -36,7 +36,7 @@ object SequencerScheduler {
             stroke.cells.forEach { cell ->
                 if (cell % snapshot.steps == step) {
                     val lineIndex = cell / snapshot.steps
-                    val midi = midiForLine(lineIndex + 1, snapshot.rootMidi, snapshot.scale)
+                    val midi = midiForLine(lineIndex + 1, snapshot.rootMidi, snapshot.scale, snapshot.rows)
                     if (midi != null) {
                         active.add(SequencerNoteKey(stroke.instrument, midi))
                     }

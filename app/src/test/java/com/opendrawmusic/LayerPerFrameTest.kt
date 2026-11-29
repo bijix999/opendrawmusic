@@ -82,8 +82,8 @@ class LayerPerFrameTest {
         val track = ByteArrayOutputStream().apply {
             // Note C4 (60) at tick 0 (step 0)
             write(0x00); write(0x90); write(60); write(100)
-            // Note G4 (67) at tick 96 * 6 = 576 (step 24 -> next frame)
-            write(0x84); write(0x40); write(67); write(100)
+            // Note G4 (67) at tick 96 * 8 = 768 (step 32 -> next frame)
+            write(0x86); write(0x00); write(67); write(100)
             // End of track
             write(0x00); write(0xFF); write(0x2F); write(0x00)
         }.toByteArray()
