@@ -63,4 +63,11 @@ class TrueFreeDrawTest {
         assertEquals(2, loadedStroke.points.size)
         assertEquals(listOf(12, 13, 14), loadedStroke.cells)
     }
+
+    @Test
+    fun `brush type options only expose Free draw and Block and Free draw maps to TRUE_FREE_DRAW`() {
+        assertEquals(listOf("FREE_DRAW" to "Free draw", "BLOCK" to "Block"), BRUSH_TYPE_OPTIONS)
+        assertEquals("TRUE_FREE_DRAW", brushToolIdForBrushType("FREE_DRAW"))
+        assertEquals("BRUSH", brushToolIdForBrushType("BLOCK"))
+    }
 }

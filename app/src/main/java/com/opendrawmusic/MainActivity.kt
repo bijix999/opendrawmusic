@@ -348,7 +348,7 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalFoundationApi::class)
     @Composable
     private fun EditorScreen() {
-        val displayedPitch = midiForLine(selectedRow + 1, project.rootMidi, project.scale)
+        val displayedPitch = midiForLine(selectedRow + 1, project.rootMidi, project.scale, project.rows)
         // Live brush overlay (§3.5): fed by the grid gesture, cleared when the finger lifts.
         var liveCells by remember { mutableStateOf<Set<Int>>(emptySet()) }
         var livePath by remember { mutableStateOf<List<Offset>>(emptyList()) }
@@ -1610,7 +1610,7 @@ class MainActivity : ComponentActivity() {
                                         path.clear()
                                         currentOnCellsPainted(result.committedCells, result.committedPoints)
                                         currentOnAdvanceFrame()
-                                        val isLivePolyline = brushType == "FREE_DRAW" || brushType == "TRUE_FREE_DRAW"
+                                        val isLivePolyline = brushType == "FREE_DRAW"
                                         if (isLivePolyline && isBrush) {
                                             val connY = ((result.connectionLine + 0.5f) / project.rows.toFloat()) * size.height
                                             path.add(Offset(0f, connY.coerceIn(0f, size.height - 1f)))
@@ -1622,7 +1622,7 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                     is CrossFrameStrokeTracker.EventResult.Draw -> {
-                                        val isLivePolyline = brushType == "FREE_DRAW" || brushType == "TRUE_FREE_DRAW"
+                                        val isLivePolyline = brushType == "FREE_DRAW"
                                         if (isLivePolyline && isBrush) {
                                             val liveX = if (tracker.relativeMode) {
                                                 ((normX - tracker.xRef).coerceIn(0f, 1f) * size.width)
@@ -1885,7 +1885,7 @@ class MainActivity : ComponentActivity() {
         if (cells.isEmpty()) return
         val activeLayer = project.selectedActiveLayer
         val before = activeLayer.strokes
-        val brushToolId = if (brushType == "TRUE_FREE_DRAW") "TRUE_FREE_DRAW" else "BRUSH"
+        val brushToolId = brushToolIdForBrushType(brushType)
         val nextStrokes = applyStrokeEdit(
             before = before,
             activeTool = project.selectedTool,
@@ -2303,7 +2303,7 @@ class MainActivity : ComponentActivity() {
             stroke.cells.forEach { cell ->
                 if (cell % snapshot.steps == step) {
                     val lineIndex = cell / snapshot.steps
-                    val note = midiForLine(lineIndex + 1, snapshot.rootMidi, snapshot.scale)
+                    val note = midiForLine(lineIndex + 1, snapshot.rootMidi, snapshot.scale, snapshot.rows)
                     if (note != null) notesByInstrument.getOrPut(option) { mutableListOf() }.add(note)
                 }
             }

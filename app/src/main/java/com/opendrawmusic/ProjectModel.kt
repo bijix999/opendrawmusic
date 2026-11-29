@@ -39,6 +39,14 @@ fun brushSizeFromSliderFraction(fraction: Float): BrushSize = when {
     else -> BrushSize.LARGE
 }
 
+val BRUSH_TYPE_OPTIONS: List<Pair<String, String>> = listOf(
+    "FREE_DRAW" to "Free draw",
+    "BLOCK" to "Block"
+)
+
+fun brushToolIdForBrushType(brushType: String): String =
+    if (brushType == "FREE_DRAW") "TRUE_FREE_DRAW" else "BRUSH"
+
 fun isLandscapeLayout(widthDp: Float, heightDp: Float): Boolean = widthDp > heightDp
 
 fun estimatedLandscapeGridHeightDp(

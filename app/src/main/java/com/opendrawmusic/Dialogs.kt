@@ -676,11 +676,7 @@ internal fun SettingsPopup(
                     Text("Brush type", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
                     Spacer(Modifier.height(12.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(
-                            "FREE_DRAW" to "Free draw",
-                            "BLOCK" to "Block",
-                            "TRUE_FREE_DRAW" to "True Free Draw"
-                        ).forEach { (id, label) ->
+                        BRUSH_TYPE_OPTIONS.forEach { (id, label) ->
                             val selected = brushType == id
                             Button(
                                 onClick = { onBrushTypeChange(id) },
