@@ -42,7 +42,7 @@ class CrossFrameStrokeTracker(
     var lastConnectionLine: Int = 0
         private set
 
-    fun onPoint(normX: Float, normY: Float, isBrush: Boolean): EventResult {
+    fun onPoint(normX: Float, normY: Float, isBrush: Boolean, brushSize: Int = 1): EventResult {
         val clampedX = normX.coerceIn(0f, 1f)
         val clampedY = normY.coerceIn(0f, 1f)
         val row = (clampedY * rows).toInt().coerceIn(0, rows - 1)
@@ -62,9 +62,11 @@ class CrossFrameStrokeTracker(
             step = (clampedX * steps).toInt().coerceIn(0, steps - 1)
         }
 
-        val cell = row * steps + step
-        val added = if (paintedCells.add(cell)) listOf(cell) else emptyList()
-        cellsForLive.add(cell)
+        val added = mutableListOf<Int>()
+        for (cell in expandedCells(step, row, brushSize)) {
+            if (paintedCells.add(cell)) added.add(cell)
+            cellsForLive.add(cell)
+        }
         points.add(clampedX to clampedY)
 
         if (isBrush && step == steps - 1) {
@@ -92,5 +94,21 @@ class CrossFrameStrokeTracker(
         }
 
         return EventResult.Draw(step = step, row = row, addedCells = added)
+    }
+
+    private fun expandedCells(step: Int, row: Int, brushSize: Int): List<Int> {
+        val (stepRange, rowRange) = when (brushSize) {
+            2 -> (step..(step + 1).coerceAtMost(steps - 1)) to (row..(row + 1).coerceAtMost(rows - 1))
+            3 -> ((step - 1).coerceAtLeast(0)..(step + 1).coerceAtMost(steps - 1)) to
+                ((row - 1).coerceAtLeast(0)..(row + 1).coerceAtMost(rows - 1))
+            else -> (step..step) to (row..row)
+        }
+        return buildList {
+            for (r in rowRange) {
+                for (s in stepRange) {
+                    add(r * steps + s)
+                }
+            }
+        }
     }
 }

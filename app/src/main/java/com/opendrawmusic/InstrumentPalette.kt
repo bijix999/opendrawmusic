@@ -114,7 +114,7 @@ object InstrumentPalette {
                 val program = sound.getInt("program")
                 val color = ins.optString("color", "")
                 if (color.isEmpty()) continue
-                val icon = if (ins.isNull("icon")) null else ins.optString("icon", null)
+                val icon = if (ins.isNull("icon")) null else ins.optString("icon", "").ifEmpty { null }
                 map.getOrPut(bank) { mutableMapOf() }[program] = Entry(color, icon, bank120Proposal = false)
                 if (ii == 0 && groupName.isNotEmpty() && !icon.isNullOrEmpty()) {
                     catIcons[groupName] = icon

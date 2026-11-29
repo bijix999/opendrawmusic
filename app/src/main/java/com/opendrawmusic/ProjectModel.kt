@@ -20,6 +20,25 @@ fun bpmFromTempoSliderFraction(fraction: Float): Int =
     (TEMPO_SLIDER_MIN_BPM + (fraction.coerceIn(0f, 1f) * (TEMPO_SLIDER_MAX_BPM - TEMPO_SLIDER_MIN_BPM)).roundToInt())
         .coerceIn(TEMPO_SLIDER_MIN_BPM, TEMPO_SLIDER_MAX_BPM)
 
+/** Three discrete brush/eraser sizes (1x1, 2x2, 3x3 cells). Resets to SMALL on app launch. */
+enum class BrushSize(val level: Int, val label: String) {
+    SMALL(1, "Small"),
+    MEDIUM(2, "Medium"),
+    LARGE(3, "Large")
+}
+
+fun sliderFractionForBrushSize(size: BrushSize): Float = when (size) {
+    BrushSize.SMALL -> 0f
+    BrushSize.MEDIUM -> 0.5f
+    BrushSize.LARGE -> 1f
+}
+
+fun brushSizeFromSliderFraction(fraction: Float): BrushSize = when {
+    fraction < 0.25f -> BrushSize.SMALL
+    fraction < 0.75f -> BrushSize.MEDIUM
+    else -> BrushSize.LARGE
+}
+
 /** Step duration in milliseconds: 60 / BPM / 4 * 1000. */
 fun stepDurationMs(bpm: Int): Double = 60_000.0 / bpm.toDouble() / 4.0
 

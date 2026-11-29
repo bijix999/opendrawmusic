@@ -120,6 +120,7 @@ class MainActivity : ComponentActivity() {
      * UI setting only (not a per-project musical setting); in-memory like volume.
      */
     private var brushType by mutableStateOf("FREE_DRAW")
+    private var brushSize by mutableStateOf(BrushSize.SMALL)
     private var libraryProjects by mutableStateOf(emptyList<MusicProject>())
     private var testTrack: AudioTrack? = null
     private var playbackTrack: AudioTrack? = null
@@ -694,7 +695,31 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (showSettings) {
-            SettingsPopup()
+            SettingsPopup(
+                brushType = brushType,
+                brushSize = brushSize,
+                volume = volume,
+                onBrushTypeChange = { brushType = it },
+                onBrushSizeChange = { brushSize = it },
+                onVolumeChange = { v ->
+                    volume = v
+                    testTrack?.setVolume(v)
+                    playbackTrack?.setVolume(v)
+                },
+                onImportSoundFont = {
+                    showSettings = false
+                    addSoundFontLauncher.launch(arrayOf("audio/*", "application/octet-stream", "*/*"))
+                },
+                onOpenSoundFontConfig = {
+                    showSettings = false
+                    showSoundFonts = true
+                },
+                onOpenInfo = {
+                    showSettings = false
+                    showHelp = true
+                },
+                onDismiss = { showSettings = false }
+            )
         }
         if (showTempoPopup) {
             TempoPopup(
@@ -739,13 +764,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Selected/unselected segment colours for the Pencil/Eraser/Shuffle toolbar. */
-    @Composable
-    private fun toolSegmentColors(active: Boolean) = androidx.compose.material3.ButtonDefaults.buttonColors(
-        containerColor = if (active) Color(0xFF6750A4) else Color(0xFFECE6F0),
-        contentColor = if (active) Color.White else Color(0xFF1D1B20)
-    )
-
     @Composable
     private fun DropdownToolbarButton(
         label: String,
@@ -771,27 +789,6 @@ class MainActivity : ComponentActivity() {
                 style = MaterialTheme.typography.labelMedium.copy(fontSize = fontSize),
                 fontWeight = FontWeight.Medium
             )
-        }
-    }
-
-    /**
-     * Dropdown-style button (Figma: bg #fef7ff, border #e5e0f0, radius 12, label + caret).
-     * Used for Instrument / Key / Musical Scale in the toolbar.
-     */
-    @Composable
-    private fun DropdownButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-        Button(
-            onClick = onClick,
-            modifier = modifier.height(34.dp),
-            shape = RoundedCornerShape(12.dp),
-            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                containerColor = Color(0xFFFEF7FF),
-                contentColor = Color(0xFF1D1B20)
-            ),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E0F0)),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-        ) {
-            Text("$label ▾", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
         }
     }
 
@@ -1003,16 +1000,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    val verticalSpacing = size.width / 68f
-                    for (line in 0..68) {
-                        val x = line * verticalSpacing
-                        drawLine(Color(0xFFE2E0E9), Offset(x, 0f), Offset(x, size.height), strokeWidth = 0.45f)
-                    }
-                    val horizontalSpacing = size.height / 36f
-                    for (line in 0..36) {
-                        val y = line * horizontalSpacing
-                        drawLine(Color(0xFFE2E0E9), Offset(0f, y), Offset(size.width, y), strokeWidth = 0.617f)
-                    }
+                    drawGridLines(accentBeats = false)
                 }
                 Box(
                     modifier = Modifier
@@ -1187,7 +1175,7 @@ class MainActivity : ComponentActivity() {
             modifier = modifier
                 .semantics { contentDescription = "note grid" }
                 .background(Color(0xFFF8F7FC))
-                .pointerInput(project.selectedTool, project.selectedInstrument, project.steps, project.rows, brushType) {
+                .pointerInput(project.selectedTool, project.selectedInstrument, project.steps, project.rows, brushType, brushSize) {
                     awaitEachGesture {
                         val tracker = CrossFrameStrokeTracker(project.steps, project.rows)
                         val path = mutableListOf<Offset>()
@@ -1199,7 +1187,7 @@ class MainActivity : ComponentActivity() {
                                 if (position.x < 0f || position.y < 0f || position.x >= size.width || position.y >= size.height) return
                                 val normX = (position.x / size.width).coerceIn(0f, 1f)
                                 val normY = (position.y / size.height).coerceIn(0f, 1f)
-                                when (val result = tracker.onPoint(normX, normY, isBrush)) {
+                                when (val result = tracker.onPoint(normX, normY, isBrush, brushSize.level)) {
                                     CrossFrameStrokeTracker.EventResult.Ignored -> return
                                     is CrossFrameStrokeTracker.EventResult.AdvanceEdge -> {
                                         // Fix 17 v2 (Opsi B): commit old frame (incl. step 23), advance
@@ -1287,762 +1275,39 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
-            val verticalSpacing = size.width / 68f
-            for (line in 0..68) {
-                val x = line * verticalSpacing
-                val strong = line % 4 == 0
-                drawLine(
-                    if (strong) Color(0xFFD7D5E1) else Color(0xFFE2E0E9),
-                    Offset(x, 0f),
-                    Offset(x, size.height),
-                    strokeWidth = if (strong) 0.7f else 0.45f
-                )
-            }
-            val horizontalSpacing = size.height / 36f
-            for (line in 0..36) {
-                val y = line * horizontalSpacing
-                drawLine(
-                    Color(0xFFE2E0E9),
-                    Offset(0f, y),
-                    Offset(size.width, y),
-                    strokeWidth = 0.617f
-                )
-            }
+            drawGridLines(accentBeats = true)
             // Live free-draw line (§3.5 Option A): a thin smooth line follows the finger.
+            val liveStrokeWidth = when (brushSize) {
+                BrushSize.SMALL -> 3f
+                BrushSize.MEDIUM -> 6f
+                BrushSize.LARGE -> 10f
+            }
             if (livePath.size == 1) {
-                drawCircle(Color(0xFF5146A5), radius = 2.5f, center = livePath[0])
+                drawCircle(Color(0xFF5146A5), radius = liveStrokeWidth * 0.75f, center = livePath[0])
             } else if (livePath.size > 1) {
                 for (i in 0 until livePath.lastIndex) {
-                    drawLine(Color(0xFF5146A5), livePath[i], livePath[i + 1], strokeWidth = 3f, cap = StrokeCap.Round)
+                    drawLine(Color(0xFF5146A5), livePath[i], livePath[i + 1], strokeWidth = liveStrokeWidth, cap = StrokeCap.Round)
                 }
             }
         }
     }
 
-    @Composable
-    private fun InstrumentPickerDialog(options: List<InstrumentOption>, selected: String, onDismiss: () -> Unit, onSelect: (String) -> Unit) {
-        var activeCategory by remember { mutableStateOf<String?>(null) }
-        val categoryNames = listOf(
-            "Piano", "Chromatic percussion", "Organ", "Guitar", "Bass", "Strings",
-            "Ensemble", "Brass", "Reed", "Pipe", "Synth lead", "Synth pad",
-            "Synth effects", "Ethnic", "Percussive", "Sound effects", "Drum kits"
-        )
-        val grouped = remember(options) { options.groupBy { it.group } }
-        Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(
-                modifier = Modifier
-                    .padding(horizontal = 12.dp, vertical = 24.dp)
-                    .widthIn(max = 312.dp)
-                    .fillMaxWidth()
-                    .heightIn(max = 672.dp),
-                shape = RoundedCornerShape(12.dp),
-                color = Color(0xFFFEF7FF),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E0F0)),
-                shadowElevation = 4.dp
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 7.dp, vertical = 11.dp)
-                ) {
-                    val currentCategory = activeCategory
-                    if (currentCategory == null) {
-                        Text(
-                            "Instrument",
-                            style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 22.sp, color = Color(0xFF1D1B20)),
-                            modifier = Modifier.fillMaxWidth().height(36.dp).padding(horizontal = 5.dp)
-                        )
-                        categoryNames.forEach { group ->
-                            val hex = InstrumentPalette.categoryColorHex(group) ?: "#6750A4"
-                            val tileColor = Color(InstrumentPalette.parseColor(hex))
-                            val iconRes = InstrumentPalette.categoryIconRes(group)
-                            val tintColor = InstrumentPalette.glyphColorHex(hex)
-                            InstrumentPickerRow(
-                                label = group,
-                                tileColor = tileColor,
-                                iconRes = iconRes,
-                                iconTint = tintColor,
-                                isSelected = false,
-                                onClick = { activeCategory = group }
-                            )
-                        }
-                    } else {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(36.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { activeCategory = null }
-                                .padding(horizontal = 5.dp)
-                        ) {
-                            Text(
-                                "‹ $currentCategory",
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 20.sp, color = Color(0xFF1D1B20))
-                            )
-                        }
-                        val items = grouped[currentCategory].orEmpty()
-                        items.forEach { option ->
-                            val hex = InstrumentPalette.colorHex(option.bank, option.program)
-                                ?: InstrumentPalette.categoryColorHex(currentCategory)
-                                ?: "#6750A4"
-                            val tileColor = Color(InstrumentPalette.parseColor(hex))
-                            val iconRes = InstrumentPalette.iconRes(option.bank, option.program)
-                            val tintColor = InstrumentPalette.glyphColorHex(hex)
-                            InstrumentPickerRow(
-                                label = option.name,
-                                tileColor = tileColor,
-                                iconRes = iconRes,
-                                iconTint = tintColor,
-                                isSelected = option.id == selected,
-                                onClick = { onSelect(option.id) }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    @Composable
-    private fun InstrumentPickerRow(
-        label: String,
-        tileColor: Color,
-        iconRes: Int?,
-        iconTint: Color,
-        isSelected: Boolean,
-        onClick: () -> Unit
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(36.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (isSelected) Color(0xFFEEEEEE) else Color.Transparent)
-                .clickable(onClick = onClick)
-                .padding(horizontal = 8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(tileColor),
-                contentAlignment = Alignment.Center
-            ) {
-                if (iconRes != null) {
-                    Image(
-                        painter = painterResource(iconRes),
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        colorFilter = ColorFilter.tint(iconTint, BlendMode.SrcIn)
-                    )
-                }
-            }
-            Spacer(Modifier.width(8.dp))
-            Text(
-                label,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
-                color = Color(0xFF332B42)
+    private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawGridLines(accentBeats: Boolean) {
+        val verticalSpacing = size.width / 68f
+        for (line in 0..68) {
+            val x = line * verticalSpacing
+            val strong = accentBeats && line % 4 == 0
+            drawLine(
+                if (strong) Color(0xFFD7D5E1) else Color(0xFFE2E0E9),
+                Offset(x, 0f),
+                Offset(x, size.height),
+                strokeWidth = if (strong) 0.7f else 0.45f
             )
-            Text("›", fontSize = 18.sp, color = Color(0xFF79747E))
         }
-    }
-
-    @Composable
-    private fun PickerDialog(title: String, options: List<Pair<String, String>>, selected: String, onDismiss: () -> Unit, onSelect: (String) -> Unit) {
-        Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            if (title == "Key") {
-                Surface(
-                    modifier = Modifier.width(180.dp).height(408.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color(0xFFFEF7FF),
-                    shadowElevation = 2.dp
-                ) {
-                    val keyPairs = listOf(
-                        "C" to "C#", "D" to "D#", "E" to "F#", "F" to "G#", "G" to "A#", "A" to "B"
-                    )
-                    val pairValues = musicalKeys.map { it.first to it.second }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 10.dp, vertical = 10.dp)
-                    ) {
-                        Text(
-                            "Key",
-                            style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 22.sp, color = Color(0xFF1D1B20)),
-                            modifier = Modifier.height(38.dp)
-                        )
-                        keyPairs.forEach { (left, right) ->
-                            Row(modifier = Modifier.height(58.dp)) {
-                                listOf(left, right).forEach { label ->
-                                    val midi = pairValues.firstOrNull { it.first == label }?.second
-                                    val selectedKey = midi != null && midi.toString() == selected
-                                    Box(
-                                        modifier = Modifier
-                                            .size(80.dp, 58.dp)
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(if (selectedKey) Color(0xFFEEEEEE) else Color.Transparent)
-                                            .clickable { if (midi != null) onSelect(midi.toString()) },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(label, fontSize = 22.sp, fontWeight = FontWeight.Medium, color = Color(0xFF29403B))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                Surface(
-                    modifier = Modifier.width(232.dp).height(396.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color(0xFFFEF7FF),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E0F0)),
-                    shadowElevation = 4.dp
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 8.dp, vertical = 12.dp)
-                    ) {
-                        Text(
-                            title,
-                            style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 22.sp, color = Color(0xFF1D1B20)),
-                            modifier = Modifier.height(36.dp).padding(horizontal = 4.dp)
-                        )
-                        options.forEach { (label, value) ->
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(36.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (value == selected) Color(0xFFEEEEEE) else Color.Transparent)
-                                    .clickable { onSelect(value) }
-                                    .padding(horizontal = 12.dp),
-                                contentAlignment = Alignment.CenterStart
-                            ) {
-                                Text(label, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = Color(0xFF332B42))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /**
-     * Soundfont Configuration screen (Figma frame, 400 x 408).
-     */
-    @Composable
-    private fun SoundFontDialog(
-        items: List<SoundFontConfigItem>,
-        onDismiss: () -> Unit,
-        onDelete: (SoundFontConfigItem) -> Unit
-    ) {
-        Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(
-                modifier = Modifier.padding(horizontal = 12.dp).widthIn(max = 400.dp).fillMaxWidth().height(408.dp),
-                shape = RoundedCornerShape(20.dp),
-                color = Color(0xFFFEF7FF),
-                shadowElevation = 6.dp
-            ) {
-                Box(modifier = Modifier.fillMaxSize().padding(24.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onDismiss),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Image(painterResource(R.drawable.ic_close), contentDescription = "Close", modifier = Modifier.size(20.dp))
-                    }
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        Text("Soundfont Configuration", style = TextStyle(fontWeight = FontWeight.Medium, fontSize = 20.sp, color = Color(0xFF1D1B20)), modifier = Modifier.padding(end = 40.dp))
-                        Spacer(Modifier.height(4.dp))
-                        Text("Temporary sample library", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color(0xFF625B71))
-                        Spacer(Modifier.height(16.dp))
-                        Column(
-                            modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            items.forEach { item ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(64.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(Color(0xFFF3EDF7))
-                                        .padding(horizontal = 16.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Image(painterResource(R.drawable.ic_soundfont), null, Modifier.size(22.dp))
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(item.displayName, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = Color(0xFF1D1B20), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(".sf2 · Sample", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color(0xFF625B71))
-                                    }
-                                    if (!item.isCore) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(CircleShape)
-                                                .background(Color(0xFFFFE8E8))
-                                                .semantics { contentDescription = "Delete ${item.displayName}" }
-                                                .clickable { onDelete(item) },
-                                            contentAlignment = Alignment.Center
-                                        ) { Image(painterResource(R.drawable.ic_trash_red), null, Modifier.size(20.dp)) }
-                                    }
-                                }
-                            }
-                        }
-                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                            Button(
-                                onClick = onDismiss,
-                                modifier = Modifier.width(168.dp).height(40.dp),
-                                shape = RoundedCornerShape(20.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEADDFF), contentColor = Color(0xFF4F378B)),
-                                contentPadding = PaddingValues(0.dp)
-                            ) { Text("Back to Settings", fontSize = 16.sp, fontWeight = FontWeight.Medium) }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /**
-     * Tempo slider popup (opened by long-pressing the BPM number in the tempo pill).
-     * Follows Export/Settings modal style (#FEF7FF, radius 20, shadow 6.dp) and
-     * Settings Volume slider style (#6750A4 active, #E8DEF8 inactive, 8x24 thumb).
-     */
-    @Composable
-    private fun TempoPopup(bpm: Int, onBpmChange: (Int) -> Unit, onDismiss: () -> Unit) {
-        Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(
-                modifier = Modifier.width(320.dp).height(216.dp),
-                shape = RoundedCornerShape(20.dp),
-                color = Color(0xFFFEF7FF),
-                shadowElevation = 6.dp
-            ) {
-                Box(modifier = Modifier.fillMaxSize().padding(24.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onDismiss),
-                        contentAlignment = Alignment.Center
-                    ) { Image(painterResource(R.drawable.ic_close), contentDescription = "Close", modifier = Modifier.size(20.dp)) }
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        Text(
-                            "Tempo",
-                            style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 22.sp, color = Color(0xFF1D1B20))
-                        )
-                        Spacer(Modifier.height(16.dp))
-                        Text(
-                            text = "$bpm",
-                            modifier = Modifier.fillMaxWidth(),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            style = MaterialTheme.typography.titleLarge.copy(fontSize = 26.sp),
-                            fontWeight = FontWeight.Medium,
-                            color = Color(0xFF1D1B20)
-                        )
-                        Spacer(Modifier.height(16.dp))
-                        val trackWidthDp = 272.dp
-                        val activeFraction = tempoSliderFractionForBpm(bpm)
-                        Box(
-                            modifier = Modifier
-                                .size(trackWidthDp, 24.dp)
-                                .semantics { contentDescription = "Tempo slider" }
-                                .pointerInput(Unit) {
-                                    awaitEachGesture {
-                                        val down = awaitFirstDown(requireUnconsumed = false)
-                                        fun update(x: Float) {
-                                            onBpmChange(bpmFromTempoSliderFraction(x / size.width.toFloat()))
-                                        }
-                                        update(down.position.x)
-                                        down.consume()
-                                        do {
-                                            val ev = awaitPointerEvent()
-                                            ev.changes.forEach { ch ->
-                                                if (ch.pressed) update(ch.position.x)
-                                                ch.consume()
-                                            }
-                                        } while (ev.changes.any { it.pressed })
-                                    }
-                                }
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.CenterStart)
-                                    .fillMaxWidth()
-                                    .height(8.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color(0xFFE8DEF8))
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.CenterStart)
-                                    .width(trackWidthDp * activeFraction)
-                                    .height(8.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color(0xFF6750A4))
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .offset(x = (trackWidthDp * activeFraction - 4.dp).coerceIn(0.dp, trackWidthDp - 8.dp))
-                                    .size(8.dp, 24.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color(0xFF6750A4))
-                            )
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("60", fontSize = 14.sp, fontWeight = FontWeight.Normal, color = Color(0xFF625B71))
-                            Text("200", fontSize = 14.sp, fontWeight = FontWeight.Normal, color = Color(0xFF625B71))
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /**
-     * Export popup (Figma "Export" frame, 352 x 224): header "Export", text "Choose a format",
-     * two filled purple exports - "Export to WAV" and "Export to MIDI".
-     */
-    @Composable
-    private fun ExportPopup(onWav: () -> Unit, onMidi: () -> Unit, onDismiss: () -> Unit) {
-        Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(
-                modifier = Modifier.padding(horizontal = 12.dp).widthIn(max = 352.dp).fillMaxWidth().height(224.dp),
-                shape = RoundedCornerShape(20.dp),
-                color = Color(0xFFFEF7FF),
-                shadowElevation = 6.dp
-            ) {
-                val primaryButtonColors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6750A4), contentColor = Color.White)
-                Box(modifier = Modifier.fillMaxSize().padding(24.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onDismiss),
-                        contentAlignment = Alignment.Center
-                    ) { Image(painterResource(R.drawable.ic_close), contentDescription = "Close", modifier = Modifier.size(20.dp)) }
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        Text("Export", style = TextStyle(fontWeight = FontWeight.Medium, fontSize = 20.sp, color = Color(0xFF1D1B20)))
-                        Spacer(Modifier.height(4.dp))
-                        Text("Choose a format", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color(0xFF625B71))
-                        Spacer(Modifier.height(16.dp))
-                        Button(
-                            onClick = onWav,
-                            colors = primaryButtonColors,
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
-                            shape = RoundedCornerShape(24.dp),
-                            contentPadding = PaddingValues(horizontal = 16.dp)
-                        ) { Text("Export to WAV", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = Color.White) }
-                        Spacer(Modifier.height(12.dp))
-                        Button(
-                            onClick = onMidi,
-                            colors = primaryButtonColors,
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
-                            shape = RoundedCornerShape(24.dp),
-                            contentPadding = PaddingValues(horizontal = 16.dp)
-                        ) { Text("Export to MIDI", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = Color.White) }
-                    }
-                }
-            }
-        }
-    }
-
-    /**
-     * Settings popup (Figma "Settings" frame, 320 x 456): holds Import SoundFont,
-     * Soundfont Configuration, Brush type (Free draw / Block), Volume slider, and Info.
-     */
-    @Composable
-    private fun SettingsPopup() {
-        Dialog(onDismissRequest = { showSettings = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(
-                modifier = Modifier.width(320.dp).height(456.dp),
-                shape = RoundedCornerShape(20.dp),
-                color = Color(0xFFFEF7FF),
-                shadowElevation = 6.dp
-            ) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    Text(
-                        "Settings",
-                        style = TextStyle(fontWeight = FontWeight.Medium, fontSize = 20.sp, color = Color(0xFF1D1B20)),
-                        modifier = Modifier.offset(x = 24.dp, y = 22.dp)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .offset(x = 272.dp, y = 16.dp)
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .clickable { showSettings = false },
-                        contentAlignment = Alignment.Center
-                    ) { Image(painterResource(R.drawable.ic_close), contentDescription = "Close", modifier = Modifier.size(20.dp)) }
-
-                    Row(
-                        modifier = Modifier
-                            .offset(x = 16.dp, y = 72.dp)
-                            .size(288.dp, 52.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { showSettings = false; addSoundFontLauncher.launch(arrayOf("audio/*", "application/octet-stream", "*/*")) }
-                            .padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Image(painterResource(R.drawable.ic_import), null, Modifier.size(22.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Text("Import SoundFont", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = Color(0xFF6750A4))
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .offset(x = 16.dp, y = 132.dp)
-                            .size(288.dp, 52.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { showSettings = false; showSoundFonts = true }
-                            .padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Image(painterResource(R.drawable.ic_configuration), null, Modifier.size(22.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Text("Soundfont Configuration", modifier = Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Medium, color = Color(0xFF6750A4))
-                        Image(painterResource(R.drawable.ic_chevron), null, Modifier.size(16.dp))
-                    }
-
-                    Column(modifier = Modifier.offset(x = 24.dp, y = 200.dp).size(272.dp, 80.dp)) {
-                        Text("Brush type", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = Color(0xFF1D1B20))
-                        Spacer(Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { brushType = "FREE_DRAW" },
-                                modifier = Modifier.size(132.dp, 40.dp),
-                                shape = RoundedCornerShape(20.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF6750A4)),
-                                contentPadding = PaddingValues(0.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (brushType == "FREE_DRAW") Color(0xFF6750A4) else Color(0xFFFEF7FF),
-                                    contentColor = if (brushType == "FREE_DRAW") Color.White else Color(0xFF6750A4)
-                                )
-                            ) { Text("Free draw", fontSize = 14.sp, fontWeight = FontWeight.Medium) }
-                            Button(
-                                onClick = { brushType = "BLOCK" },
-                                modifier = Modifier.size(132.dp, 40.dp),
-                                shape = RoundedCornerShape(20.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF6750A4)),
-                                contentPadding = PaddingValues(0.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (brushType == "BLOCK") Color(0xFF6750A4) else Color(0xFFFEF7FF),
-                                    contentColor = if (brushType == "BLOCK") Color.White else Color(0xFF6750A4)
-                                )
-                            ) { Text("Block", fontSize = 14.sp, fontWeight = FontWeight.Medium) }
-                        }
-                    }
-
-                    Box(modifier = Modifier.offset(x = 24.dp, y = 296.dp).size(272.dp, 72.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Volume", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = Color(0xFF1D1B20))
-                            Text("${(volume * 100).toInt()}%", fontSize = 14.sp, fontWeight = FontWeight.Normal, color = Color(0xFF1D1B20))
-                        }
-                        val trackWidthDp = 272.dp
-                        val activeFraction = volume.coerceIn(0f, 1f)
-                        Box(
-                            modifier = Modifier
-                                .offset(y = 32.dp)
-                                .size(272.dp, 24.dp)
-                                .pointerInput(Unit) {
-                                    awaitEachGesture {
-                                        val down = awaitFirstDown(requireUnconsumed = false)
-                                        fun update(x: Float) {
-                                            val v = (x / size.width.toFloat()).coerceIn(0f, 1f)
-                                            volume = v
-                                            testTrack?.setVolume(v)
-                                            playbackTrack?.setVolume(v)
-                                        }
-                                        update(down.position.x)
-                                        down.consume()
-                                        do {
-                                            val ev = awaitPointerEvent()
-                                            ev.changes.forEach { ch ->
-                                                if (ch.pressed) update(ch.position.x)
-                                                ch.consume()
-                                            }
-                                        } while (ev.changes.any { it.pressed })
-                                    }
-                                }
-                        ) {
-                            // Inactive track
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.CenterStart)
-                                    .fillMaxWidth()
-                                    .height(8.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color(0xFFE8DEF8))
-                            )
-                            // Active track
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.CenterStart)
-                                    .width(trackWidthDp * activeFraction)
-                                    .height(8.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color(0xFF6750A4))
-                            )
-                            // Endpoint dot at right
-                            Image(
-                                painterResource(R.drawable.ic_volume_endpoint),
-                                contentDescription = null,
-                                modifier = Modifier.align(Alignment.CenterEnd).size(5.dp)
-                            )
-                            // Thumb 8 x 24
-                            Box(
-                                modifier = Modifier
-                                    .offset(x = (trackWidthDp * activeFraction - 4.dp).coerceIn(0.dp, trackWidthDp - 8.dp))
-                                    .size(8.dp, 24.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color(0xFF6750A4))
-                            )
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .offset(x = 24.dp, y = 380.dp)
-                            .size(272.dp, 1.dp)
-                            .background(Color(0xFFE0D8E7))
-                    )
-
-                    Row(
-                        modifier = Modifier
-                            .offset(x = 16.dp, y = 388.dp)
-                            .size(288.dp, 52.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { showSettings = false; showHelp = true }
-                            .padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Image(painterResource(R.drawable.ic_info), null, Modifier.size(22.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Text("Info", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = Color(0xFF6750A4))
-                    }
-                }
-            }
-        }
-    }
-
-    /**
-     * Project library screen (Figma frame, 398 x 750).
-     */
-    @Composable
-    private fun LibraryDialog(savedProjects: List<MusicProject>, onDismiss: () -> Unit, onLoad: (MusicProject) -> Unit) {
-        val starters = remember { starterProjects() }
-        var tab by remember { mutableIntStateOf(0) } // 0 = Starter project, 1 = Saved project
-        Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 24.dp).widthIn(max = 398.dp).fillMaxWidth().heightIn(max = 750.dp),
-                shape = RoundedCornerShape(36.dp),
-                color = Color(0xFFECE6F0),
-                shadowElevation = 6.dp
-            ) {
-                Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 24.dp)) {
-                    Text(
-                        "Project library",
-                        style = TextStyle(fontWeight = FontWeight.Normal, fontSize = 30.sp, color = Color(0xFF1D1B20)),
-                        modifier = Modifier.height(36.dp)
-                    )
-                    Spacer(Modifier.height(20.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .border(1.dp, Color(0xFF79747E), RoundedCornerShape(22.dp))
-                            .background(Color(0xFFFEF7FF), RoundedCornerShape(22.dp)),
-                        horizontalArrangement = Arrangement.Start
-                    ) {
-                        listOf("Starter project", "Saved project").forEachIndexed { index, label ->
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .clip(RoundedCornerShape(22.dp))
-                                    .background(if (tab == index) Color(0xFFD0BCFF) else Color.Transparent)
-                                    .clickable { tab = index }
-                                    .padding(horizontal = 8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(label, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = Color(0xFF1D1B20), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        if (tab == 0) "Generated starter projects (${starters.size})" else "Saved projects (${savedProjects.size})",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color(0xFF49454F)
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        if (tab == 0) {
-                            starters.forEach { item ->
-                                Box(
-                                    modifier = Modifier.fillMaxWidth().height(45.dp).clickable { onLoad(item) },
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    Text("${item.title} · ${item.bpm} BPM", fontSize = 18.sp, fontWeight = FontWeight.Normal, color = Color(0xFF49454F))
-                                }
-                            }
-                        } else {
-                            savedProjects.forEach { item ->
-                                Box(
-                                    modifier = Modifier.fillMaxWidth().height(45.dp).clickable { onLoad(item) },
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    Text(item.title, fontSize = 18.sp, fontWeight = FontWeight.Normal, color = Color(0xFF49454F))
-                                }
-                            }
-                            if (savedProjects.isEmpty()) {
-                                Text("No saved projects yet.", fontSize = 18.sp, fontWeight = FontWeight.Normal, color = Color(0xFF49454F))
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Box(
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                        contentAlignment = Alignment.CenterEnd
-                    ) {
-                        TextButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.size(88.dp, 48.dp),
-                            contentPadding = PaddingValues(0.dp)
-                        ) { Text("Close", fontSize = 18.sp, fontWeight = FontWeight.Medium, color = Color(0xFF6750A4)) }
-                    }
-                }
-            }
+        val horizontalSpacing = size.height / 36f
+        for (line in 0..36) {
+            val y = line * horizontalSpacing
+            drawLine(Color(0xFFE2E0E9), Offset(0f, y), Offset(size.width, y), strokeWidth = 0.617f)
         }
     }
 
