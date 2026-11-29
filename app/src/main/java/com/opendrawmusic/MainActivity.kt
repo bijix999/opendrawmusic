@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -121,6 +122,7 @@ class MainActivity : ComponentActivity() {
      */
     private var brushType by mutableStateOf("FREE_DRAW")
     private var brushSize by mutableStateOf(BrushSize.SMALL)
+    private var darkMode by mutableStateOf(false)
     private var libraryProjects by mutableStateOf(emptyList<MusicProject>())
     private var testTrack: AudioTrack? = null
     private var playbackTrack: AudioTrack? = null
@@ -181,6 +183,7 @@ class MainActivity : ComponentActivity() {
         // Run 7 §3.7: load the original app's verified colour/icon data (read-only copy
         // in assets/) plus the labelled PROPOSALs before any UI is composed.
         InstrumentPalette.init(this)
+        darkMode = getSharedPreferences("opendrawmusic_prefs", MODE_PRIVATE).getBoolean("dark_mode", false)
         val corePath = copyAsset("core.sf2", force = true)
         val coreSfid = loadCoreSoundFont(corePath)
         if (coreSfid < 0) {
@@ -189,16 +192,12 @@ class MainActivity : ComponentActivity() {
             status = "Core bundle loaded, preparing instruments..."
         }
         setContent {
-            MaterialTheme(
-                colorScheme = lightColorScheme(
-                    primary = Color(0xFF6750A4),
-                    onPrimary = Color.White,
-                    background = Color(0xFFFEF7FF),
-                    surface = Color(0xFFFEF7FF)
-                )
-            ) {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    EditorScreen()
+            val palette = appPalette(darkMode)
+            CompositionLocalProvider(LocalAppPalette provides palette) {
+                MaterialTheme(colorScheme = materialColorScheme(palette)) {
+                    Surface(modifier = Modifier.fillMaxSize(), color = palette.background) {
+                        EditorScreen()
+                    }
                 }
             }
         }
@@ -379,17 +378,18 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        val palette = LocalAppPalette.current
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFFFEF7FF))
+                .background(palette.background)
         ) {
             val compactWidth = maxWidth < 320.dp
             val horizontalPadding = if (compactWidth) 10.dp else 12.5.dp
             val contentWidth = (maxWidth - horizontalPadding * 2).coerceAtLeast(240.dp)
             val s = (contentWidth / 422.dp).coerceIn(0.70f, 1.05f)
             val primaryButtonColors = ButtonDefaults.buttonColors(
-                containerColor = Color(0xFF6750A4),
+                containerColor = palette.primary,
                 contentColor = Color.White
             )
             Column(
@@ -402,7 +402,7 @@ class MainActivity : ComponentActivity() {
                 modifier = Modifier.fillMaxWidth().height(40.dp).padding(top = 10.dp),
                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp),
                 fontWeight = FontWeight.Medium,
-                color = Color(0xFF1D1B20)
+                color = palette.textPrimary
             )
             Spacer(Modifier.height(if (compactWidth) 8.dp else (21f * s).dp))
             Row(
@@ -416,8 +416,8 @@ class MainActivity : ComponentActivity() {
                         .height(56.dp)
                         .shadow(2.dp, RoundedCornerShape(18.dp), ambientColor = Color(0x1F1C1724), spotColor = Color(0x1F1C1724))
                         .clip(RoundedCornerShape(18.dp))
-                        .background(Color(0xFFFFFFFF))
-                        .border(1.dp, Color(0xFFEAE6ED), RoundedCornerShape(18.dp)),
+                        .background(palette.surface)
+                        .border(1.dp, palette.border, RoundedCornerShape(18.dp)),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -446,7 +446,7 @@ class MainActivity : ComponentActivity() {
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             style = MaterialTheme.typography.titleLarge.copy(fontSize = (26f * s).coerceAtLeast(19f).sp),
                             fontWeight = FontWeight.Medium,
-                            color = Color(0xFF1D1B20)
+                            color = palette.textPrimary
                         )
                     }
                     Button(
@@ -492,7 +492,7 @@ class MainActivity : ComponentActivity() {
                     .fillMaxWidth()
                     .height(56.dp)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xFFFFFFFF))
+                    .background(palette.surface)
                     .padding(horizontal = (4f * s).dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy((5f * s).dp)
@@ -522,15 +522,16 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.size((56f * s).dp, 36.dp),
                     shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (loopPlayback) Color(0xFF6750A4) else Color(0xFFE9DDF9),
-                        contentColor = if (loopPlayback) Color.White else Color(0xFF6750A4)
+                        containerColor = if (loopPlayback) palette.primary else palette.secondaryContainer,
+                        contentColor = if (loopPlayback) Color.White else palette.onSecondaryContainer
                     ),
                     contentPadding = PaddingValues(0.dp)
                 ) {
                     Image(
                         painterResource(if (loopPlayback) R.drawable.ic_loop_on else R.drawable.ic_loop_off),
                         contentDescription = if (loopPlayback) "Loop on" else "Loop off",
-                        modifier = Modifier.size((20f * s).coerceAtLeast(16f).dp)
+                        modifier = Modifier.size((20f * s).coerceAtLeast(16f).dp),
+                        colorFilter = if (!loopPlayback && palette.isDark) ColorFilter.tint(palette.onSecondaryContainer) else null
                     )
                 }
                 DropdownToolbarButton("Instrument", Modifier.weight(111f), (16f * s).coerceAtLeast(12f).sp) { picker = "instrument" }
@@ -544,7 +545,7 @@ class MainActivity : ComponentActivity() {
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     letterSpacing = 0.25.sp,
-                    color = Color(0xFF1D1B20)
+                    color = palette.textPrimary
                 ),
                 modifier = Modifier.height(24.dp)
             )
@@ -633,7 +634,7 @@ class MainActivity : ComponentActivity() {
                     .fillMaxWidth()
                     .height(74.dp)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xFFFFFFFF))
+                    .background(palette.surface)
                     .padding(horizontal = (4f * s).dp),
                 horizontalArrangement = Arrangement.spacedBy((6f * s).dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -674,11 +675,16 @@ class MainActivity : ComponentActivity() {
                     shape = RoundedCornerShape(14.dp),
                     contentPadding = PaddingValues(0.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFE9DDF9),
-                        contentColor = Color(0xFF6750A4)
+                        containerColor = palette.secondaryContainer,
+                        contentColor = palette.onSecondaryContainer
                     )
                 ) {
-                    Image(painterResource(R.drawable.ic_settings), null, Modifier.size(22.dp))
+                    Image(
+                        painterResource(R.drawable.ic_settings),
+                        null,
+                        Modifier.size(22.dp),
+                        colorFilter = if (palette.isDark) ColorFilter.tint(palette.onSecondaryContainer) else null
+                    )
                 }
             }
         }
@@ -699,12 +705,20 @@ class MainActivity : ComponentActivity() {
                 brushType = brushType,
                 brushSize = brushSize,
                 volume = volume,
+                darkMode = darkMode,
                 onBrushTypeChange = { brushType = it },
                 onBrushSizeChange = { brushSize = it },
                 onVolumeChange = { v ->
                     volume = v
                     testTrack?.setVolume(v)
                     playbackTrack?.setVolume(v)
+                },
+                onDarkModeChange = { enabled ->
+                    darkMode = enabled
+                    getSharedPreferences("opendrawmusic_prefs", MODE_PRIVATE)
+                        .edit()
+                        .putBoolean("dark_mode", enabled)
+                        .apply()
                 },
                 onImportSoundFont = {
                     showSettings = false
@@ -771,12 +785,13 @@ class MainActivity : ComponentActivity() {
         fontSize: androidx.compose.ui.unit.TextUnit = 16.sp,
         onClick: () -> Unit
     ) {
+        val palette = LocalAppPalette.current
         Button(
             onClick = onClick,
             modifier = modifier.height(36.dp),
             shape = RoundedCornerShape(18.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = Color(0xFF6750A4),
+                containerColor = palette.primary,
                 contentColor = Color.White
             ),
             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
@@ -828,6 +843,7 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalFoundationApi::class)
     @Composable
     private fun FrameStrip(s: Float = 1f) {
+        val palette = LocalAppPalette.current
         val highlight = displayedFrameIndex(
             selectedFrame = project.selectedFrame,
             frameCount = project.frames.size,
@@ -845,7 +861,7 @@ class MainActivity : ComponentActivity() {
                     .weight(1f)
                     .height(70.dp)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(Color.White)
+                    .background(palette.surface)
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -892,8 +908,8 @@ class MainActivity : ComponentActivity() {
                             .width(88.dp)
                             .height(62.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFFFEF7FF))
-                            .border(1.dp, Color(0xFFE2DCE3), RoundedCornerShape(8.dp))
+                            .background(if (palette.isDark) palette.surface else palette.background)
+                            .border(1.dp, palette.border, RoundedCornerShape(8.dp))
                     )
                 }
             }
@@ -902,7 +918,7 @@ class MainActivity : ComponentActivity() {
                     .width((78f * s).coerceAtLeast(54f).dp)
                     .height(70.dp)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xFF6750A4))
+                    .background(palette.primary)
                     .semantics { contentDescription = "Add frame" }
                     .clickable { addFrame() },
                 contentAlignment = Alignment.Center
@@ -914,7 +930,7 @@ class MainActivity : ComponentActivity() {
                     .width((70f * s).coerceAtLeast(54f).dp)
                     .height(70.dp)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xFF6750A4))
+                    .background(palette.primary)
                     .semantics { contentDescription = if (isPlaying) "Stop" else "Play" }
                     .clickable { if (isPlaying) stopPlayback() else startPlayback() },
                 contentAlignment = Alignment.Center
@@ -958,6 +974,7 @@ class MainActivity : ComponentActivity() {
         onPasteAfter: () -> Unit,
         onDeleteClick: () -> Unit
     ) {
+        val palette = LocalAppPalette.current
         Box {
             Box(
                 modifier = Modifier
@@ -966,10 +983,10 @@ class MainActivity : ComponentActivity() {
                     .clip(RoundedCornerShape(8.dp))
                     .border(
                         width = if (highlighted) 2.dp else 1.dp,
-                        color = if (highlighted) Color(0xFF6750A4) else Color(0xFFE2DCE3),
+                        color = if (highlighted) palette.primary else palette.border,
                         shape = RoundedCornerShape(8.dp)
                     )
-                    .background(Color(0xFFFEF7FF))
+                    .background(if (palette.isDark) palette.surface else palette.background)
                     .semantics { contentDescription = "Frame $number" }
                     .combinedClickable(
                         onClick = onClick,
@@ -982,7 +999,7 @@ class MainActivity : ComponentActivity() {
                         .padding(start = 4.dp, top = 5.dp)
                         .width(76.dp)
                         .height(40.161.dp)
-                        .background(Color(0xFFF8F7FC))
+                        .background(palette.gridBackground)
                 ) {
                     val cellW = size.width / project.steps
                     val cellH = size.height / project.rows
@@ -1004,7 +1021,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    drawGridLines(accentBeats = false)
+                    drawGridLines(palette, accentBeats = false)
                 }
                 Box(
                     modifier = Modifier
@@ -1012,14 +1029,14 @@ class MainActivity : ComponentActivity() {
                         .padding(end = 0.dp, bottom = 6.dp)
                         .size(width = 26.dp, height = 18.dp)
                         .clip(RoundedCornerShape(5.dp))
-                        .background(if (highlighted) Color(0xFF6750A4) else Color(0xFFE8DEF8)),
+                        .background(if (highlighted) palette.primary else palette.secondaryContainer),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         "$number",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
-                        color = if (highlighted) Color.White else Color(0xFF1D1B20)
+                        color = if (highlighted) Color.White else (if (palette.isDark) palette.onSecondaryContainer else palette.textPrimary)
                     )
                 }
             }
@@ -1032,8 +1049,8 @@ class MainActivity : ComponentActivity() {
                 ) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = Color(0xFFFEF7FF),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE5E0F0)),
+                        color = if (palette.isDark) palette.surface else palette.background,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, palette.border),
                         shadowElevation = 6.dp
                     ) {
                         Row(
@@ -1065,7 +1082,7 @@ class MainActivity : ComponentActivity() {
                                 label = "Delete",
                                 iconRes = R.drawable.ic_trash_red,
                                 contentDesc = "Delete frame",
-                                textColor = Color(0xFFB3261E),
+                                textColor = palette.dangerText,
                                 tintIcon = false,
                                 enabled = canDelete,
                                 onClick = onDeleteClick
@@ -1096,7 +1113,7 @@ class MainActivity : ComponentActivity() {
         label: String,
         iconRes: Int,
         contentDesc: String,
-        textColor: Color = Color(0xFF1D1B20),
+        textColor: Color = LocalAppPalette.current.textPrimary,
         tintIcon: Boolean = true,
         enabled: Boolean = true,
         onClick: () -> Unit
@@ -1177,10 +1194,11 @@ class MainActivity : ComponentActivity() {
             }
             colors
         }
+        val palette = LocalAppPalette.current
         Canvas(
             modifier = modifier
                 .semantics { contentDescription = "note grid" }
-                .background(Color(0xFFF8F7FC))
+                .background(palette.gridBackground)
                 .pointerInput(project.selectedTool, project.selectedInstrument, project.steps, project.rows, brushType, brushSize) {
                     awaitEachGesture {
                         val tracker = CrossFrameStrokeTracker(project.steps, project.rows)
@@ -1296,12 +1314,12 @@ class MainActivity : ComponentActivity() {
             strokes.forEach { stroke ->
                 if (stroke.tool == "TRUE_FREE_DRAW") drawFreeDrawStroke(stroke, liveStrokeWidth, incomingAlpha)
             }
-            drawGridLines(accentBeats = true)
+            drawGridLines(palette, accentBeats = true)
             if (livePath.size == 1) {
-                drawCircle(Color(0xFF5146A5), radius = liveStrokeWidth * 0.75f, center = livePath[0])
+                drawCircle(palette.liveStroke, radius = liveStrokeWidth * 0.75f, center = livePath[0])
             } else if (livePath.size > 1) {
                 for (i in 0 until livePath.lastIndex) {
-                    drawLine(Color(0xFF5146A5), livePath[i], livePath[i + 1], strokeWidth = liveStrokeWidth, cap = StrokeCap.Round)
+                    drawLine(palette.liveStroke, livePath[i], livePath[i + 1], strokeWidth = liveStrokeWidth, cap = StrokeCap.Round)
                 }
             }
         }
@@ -1334,13 +1352,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawGridLines(accentBeats: Boolean) {
+    private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawGridLines(
+        palette: AppThemePalette,
+        accentBeats: Boolean
+    ) {
         val verticalSpacing = size.width / 68f
         for (line in 0..68) {
             val x = line * verticalSpacing
             val strong = accentBeats && line % 4 == 0
             drawLine(
-                if (strong) Color(0xFFD7D5E1) else Color(0xFFE2E0E9),
+                if (strong) palette.gridBeatLine else palette.gridLine,
                 Offset(x, 0f),
                 Offset(x, size.height),
                 strokeWidth = if (strong) 0.7f else 0.45f
@@ -1349,7 +1370,7 @@ class MainActivity : ComponentActivity() {
         val horizontalSpacing = size.height / 36f
         for (line in 0..36) {
             val y = line * horizontalSpacing
-            drawLine(Color(0xFFE2E0E9), Offset(0f, y), Offset(size.width, y), strokeWidth = 0.617f)
+            drawLine(palette.gridLine, Offset(0f, y), Offset(size.width, y), strokeWidth = 0.617f)
         }
     }
 

@@ -30,6 +30,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,11 +59,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
-private val PrimaryPurple = Color(0xFF6750A4)
-private val LightBg = Color(0xFFFEF7FF)
-private val DarkText = Color(0xFF1D1B20)
-private val SubText = Color(0xFF625B71)
-
 /** Shared horizontal purple slider used by TempoPopup and SettingsPopup. */
 @Composable
 internal fun PurpleSlider(
@@ -72,6 +68,7 @@ internal fun PurpleSlider(
     showEndpointDot: Boolean = false,
     onFractionChange: (Float) -> Unit
 ) {
+    val palette = LocalAppPalette.current
     val activeFraction = fraction.coerceIn(0f, 1f)
     Box(
         modifier = Modifier
@@ -98,7 +95,7 @@ internal fun PurpleSlider(
                 .fillMaxWidth()
                 .height(8.dp)
                 .clip(RoundedCornerShape(4.dp))
-                .background(Color(0xFFE8DEF8))
+                .background(if (palette.isDark) palette.secondaryContainer else Color(0xFFE8DEF8))
         )
         Box(
             modifier = Modifier
@@ -106,13 +103,14 @@ internal fun PurpleSlider(
                 .width(trackWidth * activeFraction)
                 .height(8.dp)
                 .clip(RoundedCornerShape(4.dp))
-                .background(PrimaryPurple)
+                .background(palette.primary)
         )
         if (showEndpointDot) {
             Image(
                 painterResource(R.drawable.ic_volume_endpoint),
                 contentDescription = null,
-                modifier = Modifier.align(Alignment.CenterEnd).size(5.dp)
+                modifier = Modifier.align(Alignment.CenterEnd).size(5.dp),
+                colorFilter = if (palette.isDark) ColorFilter.tint(palette.primaryText) else null
             )
         }
         Box(
@@ -120,7 +118,7 @@ internal fun PurpleSlider(
                 .offset(x = (trackWidth * activeFraction - 4.dp).coerceIn(0.dp, trackWidth - 8.dp))
                 .size(8.dp, 24.dp)
                 .clip(RoundedCornerShape(4.dp))
-                .background(PrimaryPurple)
+                .background(palette.primary)
         )
     }
 }
@@ -132,6 +130,7 @@ internal fun InstrumentPickerDialog(
     onDismiss: () -> Unit,
     onSelect: (String) -> Unit
 ) {
+    val palette = LocalAppPalette.current
     var activeCategory by remember { mutableStateOf<String?>(null) }
     val grouped = remember(options) { options.groupBy { it.group } }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -142,8 +141,8 @@ internal fun InstrumentPickerDialog(
                 .fillMaxWidth()
                 .heightIn(max = 672.dp),
             shape = RoundedCornerShape(12.dp),
-            color = LightBg,
-            border = BorderStroke(1.dp, Color(0xFFE5E0F0)),
+            color = if (palette.isDark) palette.surface else palette.background,
+            border = BorderStroke(1.dp, palette.border),
             shadowElevation = 4.dp
         ) {
             Column(
@@ -156,7 +155,7 @@ internal fun InstrumentPickerDialog(
                 if (currentCategory == null) {
                     Text(
                         "Instrument",
-                        style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 22.sp, color = DarkText),
+                        style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 22.sp, color = palette.textPrimary),
                         modifier = Modifier.fillMaxWidth().height(36.dp).padding(horizontal = 5.dp)
                     )
                     presetCategories.forEach { group ->
@@ -185,7 +184,7 @@ internal fun InstrumentPickerDialog(
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
-                            style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 20.sp, color = DarkText)
+                            style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 20.sp, color = palette.textPrimary)
                         )
                     }
                     grouped[currentCategory].orEmpty().forEach { option ->
@@ -216,13 +215,14 @@ private fun InstrumentPickerRow(
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
+    val palette = LocalAppPalette.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
             .height(36.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(if (isSelected) Color(0xFFEEEEEE) else Color.Transparent)
+            .background(if (isSelected) palette.selectedItemBg else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp)
     ) {
@@ -251,9 +251,9 @@ private fun InstrumentPickerRow(
             overflow = TextOverflow.Ellipsis,
             fontSize = 16.sp,
             fontWeight = FontWeight.Medium,
-            color = Color(0xFF332B42)
+            color = if (palette.isDark) palette.textPrimary else Color(0xFF332B42)
         )
-        Text("›", fontSize = 18.sp, color = Color(0xFF79747E))
+        Text("›", fontSize = 18.sp, color = palette.textSecondary)
     }
 }
 
@@ -265,12 +265,14 @@ internal fun PickerDialog(
     onDismiss: () -> Unit,
     onSelect: (String) -> Unit
 ) {
+    val palette = LocalAppPalette.current
+    val modalBg = if (palette.isDark) palette.surface else palette.background
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         if (title == "Key") {
             Surface(
                 modifier = Modifier.width(180.dp).height(408.dp),
                 shape = RoundedCornerShape(16.dp),
-                color = LightBg,
+                color = modalBg,
                 shadowElevation = 2.dp
             ) {
                 val keyPairs = listOf("C" to "C#", "D" to "D#", "E" to "F#", "F" to "G#", "G" to "A#", "A" to "B")
@@ -278,7 +280,7 @@ internal fun PickerDialog(
                 Column(modifier = Modifier.fillMaxSize().padding(10.dp)) {
                     Text(
                         "Key",
-                        style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 22.sp, color = DarkText),
+                        style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 22.sp, color = palette.textPrimary),
                         modifier = Modifier.height(38.dp)
                     )
                     keyPairs.forEach { (left, right) ->
@@ -290,11 +292,16 @@ internal fun PickerDialog(
                                     modifier = Modifier
                                         .size(80.dp, 58.dp)
                                         .clip(RoundedCornerShape(16.dp))
-                                        .background(if (selectedKey) Color(0xFFEEEEEE) else Color.Transparent)
+                                        .background(if (selectedKey) palette.selectedItemBg else Color.Transparent)
                                         .clickable { if (midi != null) onSelect(midi.toString()) },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(label, fontSize = 22.sp, fontWeight = FontWeight.Medium, color = Color(0xFF29403B))
+                                    Text(
+                                        label,
+                                        fontSize = 22.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (palette.isDark) palette.textPrimary else Color(0xFF29403B)
+                                    )
                                 }
                             }
                         }
@@ -305,8 +312,8 @@ internal fun PickerDialog(
             Surface(
                 modifier = Modifier.width(232.dp).height(396.dp),
                 shape = RoundedCornerShape(12.dp),
-                color = LightBg,
-                border = BorderStroke(1.dp, Color(0xFFE5E0F0)),
+                color = modalBg,
+                border = BorderStroke(1.dp, palette.border),
                 shadowElevation = 4.dp
             ) {
                 Column(
@@ -317,7 +324,7 @@ internal fun PickerDialog(
                 ) {
                     Text(
                         title,
-                        style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 22.sp, color = DarkText),
+                        style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 22.sp, color = palette.textPrimary),
                         modifier = Modifier.height(36.dp).padding(horizontal = 4.dp)
                     )
                     options.forEach { (label, value) ->
@@ -326,12 +333,17 @@ internal fun PickerDialog(
                                 .fillMaxWidth()
                                 .height(36.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(if (value == selected) Color(0xFFEEEEEE) else Color.Transparent)
+                                .background(if (value == selected) palette.selectedItemBg else Color.Transparent)
                                 .clickable { onSelect(value) }
                                 .padding(horizontal = 12.dp),
                             contentAlignment = Alignment.CenterStart
                         ) {
-                            Text(label, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = Color(0xFF332B42))
+                            Text(
+                                label,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (palette.isDark) palette.textPrimary else Color(0xFF332B42)
+                            )
                         }
                     }
                 }
@@ -347,11 +359,13 @@ internal fun SoundFontDialog(
     onDismiss: () -> Unit,
     onDelete: (SoundFontConfigItem) -> Unit
 ) {
+    val palette = LocalAppPalette.current
+    val modalBg = if (palette.isDark) palette.surface else palette.background
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             modifier = Modifier.padding(horizontal = 12.dp).widthIn(max = 400.dp).fillMaxWidth().height(408.dp),
             shape = RoundedCornerShape(20.dp),
-            color = LightBg,
+            color = modalBg,
             shadowElevation = 6.dp
         ) {
             Box(modifier = Modifier.fillMaxSize().padding(24.dp)) {
@@ -363,12 +377,17 @@ internal fun SoundFontDialog(
                         .clickable(onClick = onDismiss),
                     contentAlignment = Alignment.Center
                 ) {
-                    Image(painterResource(R.drawable.ic_close), contentDescription = "Close", modifier = Modifier.size(20.dp))
+                    Image(
+                        painterResource(R.drawable.ic_close),
+                        contentDescription = "Close",
+                        modifier = Modifier.size(20.dp),
+                        colorFilter = if (palette.isDark) ColorFilter.tint(palette.textPrimary) else null
+                    )
                 }
                 Column(modifier = Modifier.fillMaxSize()) {
-                    Text("Soundfont Configuration", style = TextStyle(fontWeight = FontWeight.Medium, fontSize = 20.sp, color = DarkText), modifier = Modifier.padding(end = 40.dp))
+                    Text("Soundfont Configuration", style = TextStyle(fontWeight = FontWeight.Medium, fontSize = 20.sp, color = palette.textPrimary), modifier = Modifier.padding(end = 40.dp))
                     Spacer(Modifier.height(4.dp))
-                    Text("Temporary sample library", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = SubText)
+                    Text("Temporary sample library", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
                     Spacer(Modifier.height(16.dp))
                     Column(
                         modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
@@ -380,22 +399,27 @@ internal fun SoundFontDialog(
                                     .fillMaxWidth()
                                     .height(64.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFFF3EDF7))
+                                    .background(if (palette.isDark) palette.surfaceContainer else Color(0xFFF3EDF7))
                                     .padding(horizontal = 16.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Image(painterResource(R.drawable.ic_soundfont), null, Modifier.size(22.dp))
+                                Image(
+                                    painterResource(R.drawable.ic_soundfont),
+                                    null,
+                                    Modifier.size(22.dp),
+                                    colorFilter = if (palette.isDark) ColorFilter.tint(palette.primaryText) else null
+                                )
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(item.displayName, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = DarkText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(".sf2 · Sample", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = SubText)
+                                    Text(item.displayName, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(".sf2 · Sample", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
                                 }
                                 if (!item.isCore) {
                                     Box(
                                         modifier = Modifier
                                             .size(40.dp)
                                             .clip(CircleShape)
-                                            .background(Color(0xFFFFE8E8))
+                                            .background(palette.dangerContainer)
                                             .semantics { contentDescription = "Delete ${item.displayName}" }
                                             .clickable { onDelete(item) },
                                         contentAlignment = Alignment.Center
@@ -409,7 +433,10 @@ internal fun SoundFontDialog(
                             onClick = onDismiss,
                             modifier = Modifier.width(168.dp).height(40.dp),
                             shape = RoundedCornerShape(20.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEADDFF), contentColor = Color(0xFF4F378B)),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (palette.isDark) palette.secondaryContainer else Color(0xFFEADDFF),
+                                contentColor = if (palette.isDark) palette.onSecondaryContainer else Color(0xFF4F378B)
+                            ),
                             contentPadding = PaddingValues(0.dp)
                         ) { Text("Back to Settings", fontSize = 16.sp, fontWeight = FontWeight.Medium) }
                     }
@@ -422,11 +449,13 @@ internal fun SoundFontDialog(
 /** Tempo slider popup (opened by long-pressing the BPM number in the tempo pill). */
 @Composable
 internal fun TempoPopup(bpm: Int, onBpmChange: (Int) -> Unit, onDismiss: () -> Unit) {
+    val palette = LocalAppPalette.current
+    val modalBg = if (palette.isDark) palette.surface else palette.background
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             modifier = Modifier.width(320.dp).height(216.dp),
             shape = RoundedCornerShape(20.dp),
-            color = LightBg,
+            color = modalBg,
             shadowElevation = 6.dp
         ) {
             Box(modifier = Modifier.fillMaxSize().padding(24.dp)) {
@@ -437,9 +466,16 @@ internal fun TempoPopup(bpm: Int, onBpmChange: (Int) -> Unit, onDismiss: () -> U
                         .clip(CircleShape)
                         .clickable(onClick = onDismiss),
                     contentAlignment = Alignment.Center
-                ) { Image(painterResource(R.drawable.ic_close), contentDescription = "Close", modifier = Modifier.size(20.dp)) }
+                ) {
+                    Image(
+                        painterResource(R.drawable.ic_close),
+                        contentDescription = "Close",
+                        modifier = Modifier.size(20.dp),
+                        colorFilter = if (palette.isDark) ColorFilter.tint(palette.textPrimary) else null
+                    )
+                }
                 Column(modifier = Modifier.fillMaxSize()) {
-                    Text("Tempo", style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 22.sp, color = DarkText))
+                    Text("Tempo", style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 22.sp, color = palette.textPrimary))
                     Spacer(Modifier.height(16.dp))
                     Text(
                         text = "$bpm",
@@ -447,7 +483,7 @@ internal fun TempoPopup(bpm: Int, onBpmChange: (Int) -> Unit, onDismiss: () -> U
                         textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.titleLarge.copy(fontSize = 26.sp),
                         fontWeight = FontWeight.Medium,
-                        color = DarkText
+                        color = palette.textPrimary
                     )
                     Spacer(Modifier.height(16.dp))
                     PurpleSlider(
@@ -458,8 +494,8 @@ internal fun TempoPopup(bpm: Int, onBpmChange: (Int) -> Unit, onDismiss: () -> U
                     )
                     Spacer(Modifier.height(8.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("60", fontSize = 14.sp, fontWeight = FontWeight.Normal, color = SubText)
-                        Text("200", fontSize = 14.sp, fontWeight = FontWeight.Normal, color = SubText)
+                        Text("60", fontSize = 14.sp, fontWeight = FontWeight.Normal, color = palette.textSecondary)
+                        Text("200", fontSize = 14.sp, fontWeight = FontWeight.Normal, color = palette.textSecondary)
                     }
                 }
             }
@@ -470,14 +506,16 @@ internal fun TempoPopup(bpm: Int, onBpmChange: (Int) -> Unit, onDismiss: () -> U
 /** Export popup (Figma "Export" frame, 352 x 224). */
 @Composable
 internal fun ExportPopup(onWav: () -> Unit, onMidi: () -> Unit, onDismiss: () -> Unit) {
+    val palette = LocalAppPalette.current
+    val modalBg = if (palette.isDark) palette.surface else palette.background
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             modifier = Modifier.padding(horizontal = 12.dp).widthIn(max = 352.dp).fillMaxWidth().height(224.dp),
             shape = RoundedCornerShape(20.dp),
-            color = LightBg,
+            color = modalBg,
             shadowElevation = 6.dp
         ) {
-            val primaryButtonColors = ButtonDefaults.buttonColors(containerColor = PrimaryPurple, contentColor = Color.White)
+            val primaryButtonColors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = Color.White)
             Box(modifier = Modifier.fillMaxSize().padding(24.dp)) {
                 Box(
                     modifier = Modifier
@@ -486,11 +524,18 @@ internal fun ExportPopup(onWav: () -> Unit, onMidi: () -> Unit, onDismiss: () ->
                         .clip(CircleShape)
                         .clickable(onClick = onDismiss),
                     contentAlignment = Alignment.Center
-                ) { Image(painterResource(R.drawable.ic_close), contentDescription = "Close", modifier = Modifier.size(20.dp)) }
+                ) {
+                    Image(
+                        painterResource(R.drawable.ic_close),
+                        contentDescription = "Close",
+                        modifier = Modifier.size(20.dp),
+                        colorFilter = if (palette.isDark) ColorFilter.tint(palette.textPrimary) else null
+                    )
+                }
                 Column(modifier = Modifier.fillMaxSize()) {
-                    Text("Export", style = TextStyle(fontWeight = FontWeight.Medium, fontSize = 20.sp, color = DarkText))
+                    Text("Export", style = TextStyle(fontWeight = FontWeight.Medium, fontSize = 20.sp, color = palette.textPrimary))
                     Spacer(Modifier.height(4.dp))
-                    Text("Choose a format", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = SubText)
+                    Text("Choose a format", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
                     Spacer(Modifier.height(16.dp))
                     Button(
                         onClick = onWav,
@@ -519,19 +564,23 @@ internal fun SettingsPopup(
     brushType: String,
     brushSize: BrushSize,
     volume: Float,
+    darkMode: Boolean,
     onBrushTypeChange: (String) -> Unit,
     onBrushSizeChange: (BrushSize) -> Unit,
     onVolumeChange: (Float) -> Unit,
+    onDarkModeChange: (Boolean) -> Unit,
     onImportSoundFont: () -> Unit,
     onOpenSoundFontConfig: () -> Unit,
     onOpenInfo: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = LocalAppPalette.current
+    val modalBg = if (palette.isDark) palette.surface else palette.background
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier.width(320.dp).heightIn(max = 560.dp),
+            modifier = Modifier.width(320.dp).heightIn(max = 600.dp),
             shape = RoundedCornerShape(20.dp),
-            color = LightBg,
+            color = modalBg,
             shadowElevation = 6.dp
         ) {
             Column(
@@ -547,7 +596,7 @@ internal fun SettingsPopup(
                 ) {
                     Text(
                         "Settings",
-                        style = TextStyle(fontWeight = FontWeight.Medium, fontSize = 20.sp, color = DarkText)
+                        style = TextStyle(fontWeight = FontWeight.Medium, fontSize = 20.sp, color = palette.textPrimary)
                     )
                     Box(
                         modifier = Modifier
@@ -555,7 +604,14 @@ internal fun SettingsPopup(
                             .clip(CircleShape)
                             .clickable(onClick = onDismiss),
                         contentAlignment = Alignment.Center
-                    ) { Image(painterResource(R.drawable.ic_close), contentDescription = "Close", modifier = Modifier.size(20.dp)) }
+                    ) {
+                        Image(
+                            painterResource(R.drawable.ic_close),
+                            contentDescription = "Close",
+                            modifier = Modifier.size(20.dp),
+                            colorFilter = if (palette.isDark) ColorFilter.tint(palette.textPrimary) else null
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(12.dp))
@@ -569,9 +625,14 @@ internal fun SettingsPopup(
                         .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Image(painterResource(R.drawable.ic_import), null, Modifier.size(22.dp))
+                    Image(
+                        painterResource(R.drawable.ic_import),
+                        null,
+                        Modifier.size(22.dp),
+                        colorFilter = if (palette.isDark) ColorFilter.tint(palette.primaryText) else null
+                    )
                     Spacer(Modifier.width(12.dp))
-                    Text("Import SoundFont", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = PrimaryPurple)
+                    Text("Import SoundFont", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = palette.primaryText)
                 }
 
                 Spacer(Modifier.height(4.dp))
@@ -585,16 +646,26 @@ internal fun SettingsPopup(
                         .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Image(painterResource(R.drawable.ic_configuration), null, Modifier.size(22.dp))
+                    Image(
+                        painterResource(R.drawable.ic_configuration),
+                        null,
+                        Modifier.size(22.dp),
+                        colorFilter = if (palette.isDark) ColorFilter.tint(palette.primaryText) else null
+                    )
                     Spacer(Modifier.width(12.dp))
-                    Text("Soundfont Configuration", modifier = Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Medium, color = PrimaryPurple)
-                    Image(painterResource(R.drawable.ic_chevron), null, Modifier.size(16.dp))
+                    Text("Soundfont Configuration", modifier = Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Medium, color = palette.primaryText)
+                    Image(
+                        painterResource(R.drawable.ic_chevron),
+                        null,
+                        Modifier.size(16.dp),
+                        colorFilter = if (palette.isDark) ColorFilter.tint(palette.primaryText) else null
+                    )
                 }
 
                 Spacer(Modifier.height(12.dp))
 
                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-                    Text("Brush type", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = DarkText)
+                    Text("Brush type", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
                     Spacer(Modifier.height(12.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(
@@ -607,11 +678,11 @@ internal fun SettingsPopup(
                                 onClick = { onBrushTypeChange(id) },
                                 modifier = Modifier.weight(1f).height(40.dp),
                                 shape = RoundedCornerShape(20.dp),
-                                border = BorderStroke(1.dp, PrimaryPurple),
+                                border = BorderStroke(1.dp, palette.primary),
                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (selected) PrimaryPurple else LightBg,
-                                    contentColor = if (selected) Color.White else PrimaryPurple
+                                    containerColor = if (selected) palette.primary else modalBg,
+                                    contentColor = if (selected) Color.White else palette.primaryText
                                 )
                             ) {
                                 Text(
@@ -629,8 +700,8 @@ internal fun SettingsPopup(
                     Spacer(Modifier.height(16.dp))
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Brush size", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = DarkText)
-                        Text(brushSize.label, fontSize = 14.sp, fontWeight = FontWeight.Normal, color = DarkText)
+                        Text("Brush size", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                        Text(brushSize.label, fontSize = 14.sp, fontWeight = FontWeight.Normal, color = palette.textPrimary)
                     }
                     Spacer(Modifier.height(8.dp))
                     PurpleSlider(
@@ -644,8 +715,8 @@ internal fun SettingsPopup(
                     Spacer(Modifier.height(16.dp))
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Volume", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = DarkText)
-                        Text("${(volume * 100).toInt()}%", fontSize = 14.sp, fontWeight = FontWeight.Normal, color = DarkText)
+                        Text("Volume", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                        Text("${(volume * 100).toInt()}%", fontSize = 14.sp, fontWeight = FontWeight.Normal, color = palette.textPrimary)
                     }
                     Spacer(Modifier.height(8.dp))
                     PurpleSlider(
@@ -656,8 +727,27 @@ internal fun SettingsPopup(
                         onFractionChange = onVolumeChange
                     )
 
-                    Spacer(Modifier.height(16.dp))
-                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFE0D8E7)))
+                    Spacer(Modifier.height(14.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onDarkModeChange(!darkMode) },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Dark mode", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
+                        Switch(
+                            checked = darkMode,
+                            onCheckedChange = onDarkModeChange,
+                            modifier = Modifier.semantics { contentDescription = "Dark mode switch" }
+                        )
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(palette.border))
                 }
 
                 Spacer(Modifier.height(8.dp))
@@ -671,9 +761,14 @@ internal fun SettingsPopup(
                         .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Image(painterResource(R.drawable.ic_info), null, Modifier.size(22.dp))
+                    Image(
+                        painterResource(R.drawable.ic_info),
+                        null,
+                        Modifier.size(22.dp),
+                        colorFilter = if (palette.isDark) ColorFilter.tint(palette.primaryText) else null
+                    )
                     Spacer(Modifier.width(12.dp))
-                    Text("Info", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = PrimaryPurple)
+                    Text("Info", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = palette.primaryText)
                 }
             }
         }
@@ -687,19 +782,20 @@ internal fun LibraryDialog(
     onDismiss: () -> Unit,
     onLoad: (MusicProject) -> Unit
 ) {
+    val palette = LocalAppPalette.current
     val starters = remember { starterProjects() }
     var tab by remember { mutableIntStateOf(0) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 24.dp).widthIn(max = 398.dp).fillMaxWidth().heightIn(max = 750.dp),
             shape = RoundedCornerShape(36.dp),
-            color = Color(0xFFECE6F0),
+            color = palette.surfaceContainer,
             shadowElevation = 6.dp
         ) {
             Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 24.dp)) {
                 Text(
                     "Project library",
-                    style = TextStyle(fontWeight = FontWeight.Normal, fontSize = 30.sp, color = DarkText),
+                    style = TextStyle(fontWeight = FontWeight.Normal, fontSize = 30.sp, color = palette.textPrimary),
                     modifier = Modifier.height(36.dp)
                 )
                 Spacer(Modifier.height(20.dp))
@@ -707,8 +803,8 @@ internal fun LibraryDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(44.dp)
-                        .border(1.dp, Color(0xFF79747E), RoundedCornerShape(22.dp))
-                        .background(LightBg, RoundedCornerShape(22.dp)),
+                        .border(1.dp, palette.textSecondary, RoundedCornerShape(22.dp))
+                        .background(if (palette.isDark) palette.surface else palette.background, RoundedCornerShape(22.dp)),
                     horizontalArrangement = Arrangement.Start
                 ) {
                     listOf("Starter project", "Saved project").forEachIndexed { index, label ->
@@ -717,12 +813,19 @@ internal fun LibraryDialog(
                                 .weight(1f)
                                 .height(44.dp)
                                 .clip(RoundedCornerShape(22.dp))
-                                .background(if (tab == index) Color(0xFFD0BCFF) else Color.Transparent)
+                                .background(if (tab == index) (if (palette.isDark) palette.secondaryContainer else Color(0xFFD0BCFF)) else Color.Transparent)
                                 .clickable { tab = index }
                                 .padding(horizontal = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(label, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = DarkText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                label,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (tab == index && palette.isDark) palette.onSecondaryContainer else palette.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -731,7 +834,7 @@ internal fun LibraryDialog(
                     if (tab == 0) "Generated starter projects (${starters.size})" else "Saved projects (${savedProjects.size})",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Medium,
-                    color = Color(0xFF49454F)
+                    color = palette.textSecondary
                 )
                 Spacer(Modifier.height(12.dp))
                 Column(
@@ -746,7 +849,7 @@ internal fun LibraryDialog(
                                 modifier = Modifier.fillMaxWidth().height(45.dp).clickable { onLoad(item) },
                                 contentAlignment = Alignment.CenterStart
                             ) {
-                                Text("${item.title} · ${item.bpm} BPM", fontSize = 18.sp, fontWeight = FontWeight.Normal, color = Color(0xFF49454F))
+                                Text("${item.title} · ${item.bpm} BPM", fontSize = 18.sp, fontWeight = FontWeight.Normal, color = palette.textSecondary)
                             }
                         }
                     } else {
@@ -755,11 +858,11 @@ internal fun LibraryDialog(
                                 modifier = Modifier.fillMaxWidth().height(45.dp).clickable { onLoad(item) },
                                 contentAlignment = Alignment.CenterStart
                             ) {
-                                Text(item.title, fontSize = 18.sp, fontWeight = FontWeight.Normal, color = Color(0xFF49454F))
+                                Text(item.title, fontSize = 18.sp, fontWeight = FontWeight.Normal, color = palette.textSecondary)
                             }
                         }
                         if (savedProjects.isEmpty()) {
-                            Text("No saved projects yet.", fontSize = 18.sp, fontWeight = FontWeight.Normal, color = Color(0xFF49454F))
+                            Text("No saved projects yet.", fontSize = 18.sp, fontWeight = FontWeight.Normal, color = palette.textSecondary)
                         }
                     }
                 }
@@ -769,7 +872,7 @@ internal fun LibraryDialog(
                         onClick = onDismiss,
                         modifier = Modifier.size(88.dp, 48.dp),
                         contentPadding = PaddingValues(0.dp)
-                    ) { Text("Close", fontSize = 18.sp, fontWeight = FontWeight.Medium, color = PrimaryPurple) }
+                    ) { Text("Close", fontSize = 18.sp, fontWeight = FontWeight.Medium, color = palette.primaryText) }
                 }
             }
         }
