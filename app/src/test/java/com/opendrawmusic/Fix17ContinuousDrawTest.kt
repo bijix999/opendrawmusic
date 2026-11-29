@@ -8,6 +8,8 @@ class Fix17ContinuousDrawTest {
 
     private class Harness(initialFrames: Int = 1, existingFrame2Strokes: List<ProjectStroke> = emptyList()) {
         var project = MusicProject(
+            steps = 24,
+            rows = LEGACY_PITCH_LINES,
             bpm = 132,
             scale = "MINOR",
             rootMidi = 50,

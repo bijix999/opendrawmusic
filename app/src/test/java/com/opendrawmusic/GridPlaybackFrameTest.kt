@@ -20,6 +20,8 @@ class GridPlaybackFrameTest {
 
     private fun threeFrameProject() = MusicProject(
         title = "grid-playback-test",
+        steps = 24,
+        rows = LEGACY_PITCH_LINES,
         frames = listOf(
             // Frame 1 (index 0): line 1 step 0 (cell 0, MIDI 93 = A6)
             ProjectFrame(listOf(stroke("SF_SOFT_KEY", 0))),
@@ -126,9 +128,9 @@ class GridPlaybackFrameTest {
                 i++
             }
         }
-        val expectedF1 = midiForLine(1, project.rootMidi, project.scale)!!
-        val expectedF2 = midiForLine(15, project.rootMidi, project.scale)!!
-        val expectedF3 = midiForLine(36, project.rootMidi, project.scale)!!
+        val expectedF1 = midiForLine(1, project.rootMidi, project.scale, project.rows)!!
+        val expectedF2 = midiForLine(15, project.rootMidi, project.scale, project.rows)!!
+        val expectedF3 = midiForLine(36, project.rootMidi, project.scale, project.rows)!!
         assertEquals(listOf(expectedF1, expectedF2, expectedF3), notes)
     }
 

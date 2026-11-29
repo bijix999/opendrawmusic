@@ -16,8 +16,8 @@ class SeamlessVisualTest {
         assertEquals(125.0, stepDuration, 0.001)
 
         val step = 5
-        val cont = continuousPlayheadStep(stepIndex = step, elapsedMs = 62.5, stepDurationMs = stepDuration)
-        val x = playheadXForStep(cont, gridWidth)
+        val cont = continuousPlayheadStep(stepIndex = step, elapsedMs = 62.5, stepDurationMs = stepDuration, maxSteps = 24)
+        val x = playheadXForStep(cont, gridWidth, maxSteps = 24)
         val expectedX = (step + 0.5f) * cellWidth // 247.5 px
         assertEquals(expectedX, x, 0.01f)
     }
@@ -29,8 +29,8 @@ class SeamlessVisualTest {
         val stepDuration = stepDurationMs(120) // 125.0 ms
         val step = 4
 
-        val xStart = playheadXForStep(continuousPlayheadStep(step, 0.0, stepDuration), gridWidth)
-        val xEnd = playheadXForStep(continuousPlayheadStep(step, 125.0, stepDuration), gridWidth)
+        val xStart = playheadXForStep(continuousPlayheadStep(step, 0.0, stepDuration, maxSteps = 24), gridWidth, maxSteps = 24)
+        val xEnd = playheadXForStep(continuousPlayheadStep(step, 125.0, stepDuration, maxSteps = 24), gridWidth, maxSteps = 24)
 
         assertEquals(step * cellWidth, xStart, 0.01f)
         assertEquals((step + 1) * cellWidth, xEnd, 0.01f)
@@ -42,7 +42,7 @@ class SeamlessVisualTest {
         val cellWidth = gridWidth / 24f // 45.0 px
         val stepDuration = stepDurationMs(120) // 125.0 ms
         val samples = (0..120 step 10).map { ms ->
-            playheadXForStep(continuousPlayheadStep(0, ms.toDouble(), stepDuration), gridWidth)
+            playheadXForStep(continuousPlayheadStep(0, ms.toDouble(), stepDuration, maxSteps = 24), gridWidth, maxSteps = 24)
         }
         assertEquals(13, samples.size) // 12 intervals
         val expectedDx = (10.0 / 125.0 * cellWidth).toFloat() // 3.60 px

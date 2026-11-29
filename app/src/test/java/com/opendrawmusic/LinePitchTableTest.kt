@@ -25,17 +25,17 @@ class LinePitchTableTest {
 
     @Test
     fun defaultTableMatchesScriptOutput() {
-        val actual = (1..PITCH_LINES).map { midiForLine(it, 48, "PENTATONIC") }
+        val actual = (1..LEGACY_PITCH_LINES).map { midiForLine(it, 48, "PENTATONIC", LEGACY_PITCH_LINES) }
         assertEquals("36-line C pentatonic table from run7_line_table.py", defaultCPentatonic, actual)
     }
 
     @Test
     fun line5IsC6AndLines1To4RiseAboveIt() {
-        assertEquals("line 5 = C6 (old row 0)", 84, midiForLine(5, 48, "PENTATONIC"))
-        assertEquals("line 4 = D6", 86, midiForLine(4, 48, "PENTATONIC"))
-        assertEquals("line 3 = E6", 88, midiForLine(3, 48, "PENTATONIC"))
-        assertEquals("line 2 = G6", 91, midiForLine(2, 48, "PENTATONIC"))
-        assertEquals("line 1 = A6 (top = highest pitch)", 93, midiForLine(1, 48, "PENTATONIC"))
+        assertEquals("line 5 = C6 (old row 0)", 84, midiForLine(5, 48, "PENTATONIC", LEGACY_PITCH_LINES))
+        assertEquals("line 4 = D6", 86, midiForLine(4, 48, "PENTATONIC", LEGACY_PITCH_LINES))
+        assertEquals("line 3 = E6", 88, midiForLine(3, 48, "PENTATONIC", LEGACY_PITCH_LINES))
+        assertEquals("line 2 = G6", 91, midiForLine(2, 48, "PENTATONIC", LEGACY_PITCH_LINES))
+        assertEquals("line 1 = A6 (top = highest pitch)", 93, midiForLine(1, 48, "PENTATONIC", LEGACY_PITCH_LINES))
     }
 
     @Test
@@ -46,7 +46,7 @@ class LinePitchTableTest {
                 (0 until LEGACY_ROWS).forEach { row ->
                     assertEquals("scale ${scale.id} key $root row $row",
                         midiForRow(row, root, scale.id),
-                        midiForLine(row + 5, root, scale.id))
+                        midiForLine(row + 5, root, scale.id, LEGACY_PITCH_LINES))
                 }
             }
         }
@@ -55,18 +55,18 @@ class LinePitchTableTest {
     @Test
     fun legacySpotChecksFromTheRun6GoldenTable() {
         // T16: old rows 21 and 31 are now lines 26 and 36.
-        assertEquals("old row 21 -> line 26 = C4 (60)", 60, midiForLine(26, 48, "PENTATONIC"))
-        assertEquals("old row 31 -> line 36 = C3 (48)", 48, midiForLine(36, 48, "PENTATONIC"))
-        assertEquals("old row 20 -> line 25 = C4 (60)", 60, midiForLine(25, 48, "PENTATONIC"))
-        assertEquals("old row 0 -> line 5 = C6 (84)", 84, midiForLine(5, 48, "PENTATONIC"))
+        assertEquals("old row 21 -> line 26 = C4 (60)", 60, midiForLine(26, 48, "PENTATONIC", LEGACY_PITCH_LINES))
+        assertEquals("old row 31 -> line 36 = C3 (48)", 48, midiForLine(36, 48, "PENTATONIC", LEGACY_PITCH_LINES))
+        assertEquals("old row 20 -> line 25 = C4 (60)", 60, midiForLine(25, 48, "PENTATONIC", LEGACY_PITCH_LINES))
+        assertEquals("old row 0 -> line 5 = C6 (84)", 84, midiForLine(5, 48, "PENTATONIC", LEGACY_PITCH_LINES))
     }
 
     @Test
     fun lineTableStaysWithinMidiRangeAtExtremeKeys() {
         // B key (root 59) puts line 1 at degree span+4: must not exceed MIDI 127.
         musicalKeys.forEach { (_, root) ->
-            (1..PITCH_LINES).forEach { line ->
-                val midi = midiForLine(line, root, "CHROMATIC")
+            (1..LEGACY_PITCH_LINES).forEach { line ->
+                val midi = midiForLine(line, root, "CHROMATIC", LEGACY_PITCH_LINES)
                 require(midi in 0..127) { "line $line root $root -> $midi out of range" }
             }
         }

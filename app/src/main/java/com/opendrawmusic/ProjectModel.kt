@@ -66,7 +66,7 @@ fun continuousPlayheadStep(
     stepIndex: Int,
     elapsedMs: Double,
     stepDurationMs: Double,
-    maxSteps: Int = 24
+    maxSteps: Int = DEFAULT_STEPS
 ): Float {
     if (stepIndex < 0 || stepIndex >= maxSteps || stepDurationMs <= 0.0) return -1f
     val fraction = (elapsedMs / stepDurationMs).coerceIn(0.0, 1.0).toFloat()
@@ -74,7 +74,7 @@ fun continuousPlayheadStep(
 }
 
 /** Pixel x coordinate for [continuousStep] on a grid of width [gridWidth]. */
-fun playheadXForStep(continuousStep: Float, gridWidth: Float, maxSteps: Int = 24): Float {
+fun playheadXForStep(continuousStep: Float, gridWidth: Float, maxSteps: Int = DEFAULT_STEPS): Float {
     if (continuousStep < 0f || maxSteps <= 0) return -1f
     return continuousStep * (gridWidth / maxSteps.toFloat())
 }
@@ -189,7 +189,7 @@ data class MusicProject(
     val title: String = "Untitled",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
-    val steps: Int = 24,
+    val steps: Int = DEFAULT_STEPS,
     val rows: Int = PITCH_LINES,
     val bpm: Int = 120,
     val rootMidi: Int = 48,
@@ -345,8 +345,17 @@ data class MusicProject(
             val root = JSONObject(json)
             val beats = root.optJSONObject("beats") ?: JSONObject()
             val frameArray = root.optJSONArray("frames")
+            val hasFrames = frameArray != null && frameArray.length() > 0
+            val parsedSteps = root.optInt("steps", if (hasFrames) DEFAULT_STEPS else 24).coerceIn(1, 64)
+            val parsedRows = if (hasFrames) {
+                if (root.has("rows")) root.optInt("rows", LEGACY_PITCH_LINES).coerceIn(1, 72)
+                else LEGACY_PITCH_LINES
+            } else {
+                LEGACY_PITCH_LINES
+            }
+            val nonLegacyCellBound = parsedSteps * parsedRows
             val frames: List<ProjectFrame>
-            if (frameArray != null && frameArray.length() > 0) {
+            if (hasFrames && frameArray != null) {
                 frames = buildList {
                     for (i in 0 until frameArray.length()) {
                         val entry = frameArray.optJSONObject(i) ?: continue
@@ -355,7 +364,7 @@ data class MusicProject(
                             val parsedLayers = buildList {
                                 for (li in 0 until layersArray.length()) {
                                     val layerObj = layersArray.optJSONObject(li) ?: continue
-                                    val layerStrokes = strokesFromJson(layerObj.optJSONArray("strokes"), legacy = false)
+                                    val layerStrokes = strokesFromJson(layerObj.optJSONArray("strokes"), legacy = false, nonLegacyCellBound = nonLegacyCellBound)
                                     val inst = layerObj.optString("instrument").ifBlank {
                                         layerStrokes.firstOrNull()?.instrument ?: "SF_SOFT_KEY"
                                     }
@@ -373,12 +382,12 @@ data class MusicProject(
                             val activeIdx = entry.optInt("activeLayerIndex", 0).coerceIn(0, parsedLayers.lastIndex)
                             add(ProjectFrame(layers = parsedLayers, activeLayerIndex = activeIdx))
                         } else {
-                            add(ProjectFrame(strokesFromJson(entry.optJSONArray("strokes"), legacy = false)))
+                            add(ProjectFrame(strokesFromJson(entry.optJSONArray("strokes"), legacy = false, nonLegacyCellBound = nonLegacyCellBound)))
                         }
                     }
                 }.ifEmpty { listOf(ProjectFrame()) }
             } else {
-                frames = listOf(ProjectFrame(strokesFromJson(root.optJSONArray("strokes"), legacy = true)))
+                frames = listOf(ProjectFrame(strokesFromJson(root.optJSONArray("strokes"), legacy = true, nonLegacyCellBound = nonLegacyCellBound)))
             }
             val selectedFrame = root.optInt("selectedFrame", 0).coerceIn(0, frames.lastIndex)
             return MusicProject(
@@ -386,8 +395,8 @@ data class MusicProject(
                 title = root.optString("title").ifBlank { "Imported project" },
                 createdAt = root.optLong("createdAt", System.currentTimeMillis()),
                 updatedAt = root.optLong("updatedAt", System.currentTimeMillis()),
-                steps = root.optInt("steps", 24).coerceIn(1, 24),
-                rows = PITCH_LINES,
+                steps = parsedSteps,
+                rows = parsedRows,
                 bpm = root.optDouble("bpm", 120.0).toInt().coerceIn(40, 240),
                 rootMidi = root.optInt("rootMidi", 48).coerceIn(0, 108),
                 scale = root.optString("scale", "PENTATONIC")
@@ -411,9 +420,13 @@ data class MusicProject(
             )
         }
 
-        private fun strokesFromJson(array: JSONArray?, legacy: Boolean): List<ProjectStroke> {
+        private fun strokesFromJson(
+            array: JSONArray?,
+            legacy: Boolean,
+            nonLegacyCellBound: Int = PITCH_CELL_BOUND
+        ): List<ProjectStroke> {
             val strokeArray = array ?: JSONArray()
-            val cellBound = if (legacy) LEGACY_CELL_BOUND else PITCH_CELL_BOUND
+            val cellBound = if (legacy) LEGACY_CELL_BOUND else nonLegacyCellBound
             return buildList {
                 for (i in 0 until strokeArray.length()) {
                     val stroke = strokeArray.optJSONObject(i) ?: continue
@@ -451,14 +464,20 @@ data class MusicProject(
     }
 }
 
-/** Pitch lines of the grid (Run 7 §3.4): 36 lines, line 1 = top = highest pitch. */
-const val PITCH_LINES = 36
+/** Default grid columns: 32 steps (2 full 4/4 bars). */
+const val DEFAULT_STEPS = 32
 
-/** The original app's row count; its formula still governs lines 5-36. */
+/** Run 7 36-line pitch grid row count (preserved in the center of expanded grids). */
+const val LEGACY_PITCH_LINES = 36
+
+/** Default pitch lines of the grid: 48 lines, line 1 = top = highest pitch. */
+const val PITCH_LINES = 48
+
+/** The original app's row count; its formula still governs the legacy 36-line core. */
 const val LEGACY_ROWS = 32
 
-/** Cell bound of one 24 x 36 frame. */
-const val PITCH_CELL_BOUND = 24 * PITCH_LINES
+/** Cell bound of one default 32 x 48 frame. */
+const val PITCH_CELL_BOUND = DEFAULT_STEPS * PITCH_LINES
 
 /**
  * Returns the frame index that both the grid and the frame strip should display:
@@ -560,25 +579,50 @@ fun midiForRow(row: Int, rootMidi: Int, scaleId: String, rows: Int = LEGACY_ROWS
     return midi.coerceIn(0, 127)
 }
 
-/**
- * Run 7's 36-line mapping (§3.4). `line` is 1-based: line 1 = top = highest pitch.
- *
- * Lines 5-36 are the legacy rows 0-31 through the untouched original formula, so every
- * old pitch is preserved (line 5 = old row 0 = C6 at default). Lines 1-4 continue
- * upward from line 5's scale degree (degree span + 1 .. span + 4): at the default
- * C pentatonic that is D6/E6/G6/A6 with line 1 = A6 on top.
- *
- * Computed by `run7_line_table.py` (§3.4.4); locked by [LinePitchTableTest].
- */
-fun midiForLine(line: Int, rootMidi: Int, scaleId: String): Int? {
-    val scale = musicalScales.firstOrNull { it.id == scaleId } ?: return null
-    val l = line.coerceIn(1, PITCH_LINES)
-    if (l >= 5) return midiForRow(l - 5, rootMidi, scaleId, LEGACY_ROWS)
+private fun midiFromDegree(rootMidi: Int, scale: MusicalScale, degree: Int): Int {
+    val scaleLength = scale.intervals.size
+    val octaveOffset = Math.floorDiv(degree, scaleLength)
+    val intervalIndex = Math.floorMod(degree, scaleLength)
+    return (rootMidi + 12 * octaveOffset + scale.intervals[intervalIndex]).coerceIn(0, 127)
+}
+
+private fun midiForLegacy36Line(line: Int, rootMidi: Int, scale: MusicalScale): Int {
+    val l = line.coerceIn(1, LEGACY_PITCH_LINES)
+    if (l >= 5) return midiForRow(l - 5, rootMidi, scale.id, LEGACY_ROWS) ?: 60
     val scaleLength = scale.intervals.size
     val span = 3 * scaleLength
     val degree = span + (5 - l)
-    val midi = rootMidi + 12 * (degree / scaleLength) + scale.intervals[degree % scaleLength]
-    return midi.coerceIn(0, 127)
+    return midiFromDegree(rootMidi, scale, degree)
+}
+
+/**
+ * Grid line -> MIDI pitch mapping (`line` is 1-based: line 1 = top = highest pitch).
+ *
+ * When [rows] == [LEGACY_PITCH_LINES] (36), preserves the Run 7 36-line mapping verbatim.
+ * When [rows] > 36 (default 48), centers the 36-line mapping (`padTop = (rows - 36) / 2`)
+ * and extends upward above `line 1..padTop` and downward below `line (padTop + 37)..rows`.
+ */
+fun midiForLine(line: Int, rootMidi: Int, scaleId: String, rows: Int = PITCH_LINES): Int? {
+    val scale = musicalScales.firstOrNull { it.id == scaleId } ?: return null
+    val rowCount = rows.coerceAtLeast(1)
+    if (rowCount <= LEGACY_PITCH_LINES) {
+        return midiForLegacy36Line(line, rootMidi, scale)
+    }
+    val l = line.coerceIn(1, rowCount)
+    val padTop = (rowCount - LEGACY_PITCH_LINES) / 2
+    val middleEnd = padTop + LEGACY_PITCH_LINES
+    return when {
+        l <= padTop -> {
+            val topDegree = 3 * scale.intervals.size + 4
+            val degree = topDegree + (padTop + 1 - l)
+            midiFromDegree(rootMidi, scale, degree)
+        }
+        l <= middleEnd -> midiForLegacy36Line(l - padTop, rootMidi, scale)
+        else -> {
+            val degree = -(l - middleEnd)
+            midiFromDegree(rootMidi, scale, degree)
+        }
+    }
 }
 
 fun midiNoteName(midi: Int): String {
@@ -594,13 +638,14 @@ fun starterProjects(): List<MusicProject> = (1..78).map { index ->
         else -> 95
     }
     val cells = (0 until 8).map { beat ->
-        val step = (beat * 3 + index) % 24
+        val step = (beat * 4 + index) % DEFAULT_STEPS
         val row = 10 + ((beat * 2 + index) % 9)
-        // Legacy row -> pitch line (same pitches as the pre-Run-7 generator).
-        (row + 4) * 24 + step
+        // Center legacy row into the 48-line grid (padTop + 4 = 10).
+        (row + 10) * DEFAULT_STEPS + step
     }
     val points = cells.map { cell ->
-        ((cell % 24).toFloat() + 0.5f) / 24.0f to ((cell / 24).toFloat() + 0.5f) / 36.0f
+        ((cell % DEFAULT_STEPS).toFloat() + 0.5f) / DEFAULT_STEPS.toFloat() to
+            ((cell / DEFAULT_STEPS).toFloat() + 0.5f) / PITCH_LINES.toFloat()
     }
     MusicProject(
         id = "starter-${index.toString().padStart(2, '0')}",
@@ -684,7 +729,7 @@ object MidiExporter {
                 for (cell in stroke.cells) {
                     val lineIndex = cell / project.steps
                     val step = cell % project.steps
-                    val note = midiForLine(lineIndex + 1, project.rootMidi, project.scale) ?: continue
+                    val note = midiForLine(lineIndex + 1, project.rootMidi, project.scale, project.rows) ?: continue
                     val startTick = (stepOffset + step) * ticksPerStep
                     events += Event(startTick, 2, byteArrayOf((0x90 or channel).toByte(), note.toByte(), 100))
                     events += Event(startTick + noteTicks, 0, byteArrayOf((0x80 or channel).toByte(), note.toByte(), 0))

@@ -53,7 +53,7 @@ class FrameModelTest {
                 reloaded.frames[index].strokes.map { it.instrument })
         }
         assertEquals("title", "three-frames", reloaded.title)
-        assertEquals("rows is 36", PITCH_LINES, reloaded.rows)
+        assertEquals("rows is 48", PITCH_LINES, reloaded.rows)
     }
 
     @Test
@@ -117,7 +117,7 @@ class FrameModelTest {
         val lineOf = listOf(5, 15, 26, 36)
         lineOf.forEachIndexed { i, line ->
             assertEquals("line $line keeps old row pitch",
-                expectedMidi[i], midiForLine(line, 48, "PENTATONIC"))
+                expectedMidi[i], midiForLine(line, 48, "PENTATONIC", loaded.rows))
         }
         // New lines 1-4 start empty: no legacy cell maps below line 5.
         assertTrue("all mapped cells are on lines 5-36", cells.all { it >= LEGACY_LINE_OFFSET })
