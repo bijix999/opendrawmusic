@@ -122,7 +122,7 @@ class MainActivity : ComponentActivity() {
      * drag. Both commit the same cells on lift, so the final notes are identical (T27).
      * UI setting only (not a per-project musical setting); in-memory like volume.
      */
-    private var brushType by mutableStateOf("FREE_DRAW")
+    private var brushType by mutableStateOf(BrushType.FREE_DRAW)
     private var brushSize by mutableStateOf(BrushSize.SMALL)
     private var darkMode by mutableStateOf(false)
     private var libraryProjects by mutableStateOf(emptyList<MusicProject>())
@@ -407,11 +407,6 @@ class MainActivity : ComponentActivity() {
             val isLandscape = isLandscapeLayout(maxWidth.value, maxHeight.value)
             val onCellsPaintedAction: (Set<Int>, List<Pair<Float, Float>>) -> Unit = { cells, points ->
                 selectedRow = (cells.lastOrNull()?.div(project.steps) ?: selectedRow).coerceIn(0, project.rows - 1)
-                if (brushType == "FREE_DRAW" && project.selectedTool == "BRUSH" && cells.isNotEmpty()) {
-                    fadeInCells = cells.toSet()
-                    fadeInAlpha = 0f
-                    fadeInGeneration++
-                }
                 editCells(cells, points)
             }
             if (isLandscape) {
@@ -1406,7 +1401,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    drawGridLines(palette, accentBeats = false)
+                    drawGridLines(palette, accentBeats = false, steps = project.steps, rows = project.rows)
                 }
                 Box(
                     modifier = Modifier
@@ -1566,7 +1561,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        val cellColors = remember(layers, activeLayerIndex, instrumentOptions, liveCells, brushType) {
+        val cellColors = remember(layers, activeLayerIndex, instrumentOptions, liveCells) {
             val colors = mutableMapOf<Int, Color>()
             layers.forEachIndexed { layerIdx, layer ->
                 if (!layer.visible) return@forEachIndexed
@@ -1610,33 +1605,40 @@ class MainActivity : ComponentActivity() {
                                         path.clear()
                                         currentOnCellsPainted(result.committedCells, result.committedPoints)
                                         currentOnAdvanceFrame()
-                                        val isLivePolyline = brushType == "FREE_DRAW"
-                                        if (isLivePolyline && isBrush) {
-                                            val connY = ((result.connectionLine + 0.5f) / project.rows.toFloat()) * size.height
-                                            path.add(Offset(0f, connY.coerceIn(0f, size.height - 1f)))
-                                            currentOnLiveChange(emptySet(), path.toList())
-                                        } else if (brushType == "BLOCK" && isBrush) {
-                                            currentOnLiveChange(tracker.cellsForLive.toSet(), emptyList())
-                                        } else {
+                                        if (!isBrush) {
                                             currentOnLiveChange(emptySet(), emptyList())
+                                        } else {
+                                            when (brushType) {
+                                                BrushType.FREE_DRAW -> {
+                                                    val connY = ((result.connectionLine + 0.5f) / project.rows.toFloat()) * size.height
+                                                    path.add(Offset(0f, connY.coerceIn(0f, size.height - 1f)))
+                                                    currentOnLiveChange(emptySet(), path.toList())
+                                                }
+                                                BrushType.BLOCK -> {
+                                                    currentOnLiveChange(tracker.cellsForLive.toSet(), emptyList())
+                                                }
+                                            }
                                         }
                                     }
                                     is CrossFrameStrokeTracker.EventResult.Draw -> {
-                                        val isLivePolyline = brushType == "FREE_DRAW"
-                                        if (isLivePolyline && isBrush) {
-                                            val liveX = if (tracker.relativeMode) {
-                                                ((normX - tracker.xRef).coerceIn(0f, 1f) * size.width)
-                                            } else {
-                                                position.x
+                                        if (isBrush) {
+                                            when (brushType) {
+                                                BrushType.FREE_DRAW -> {
+                                                    val liveX = if (tracker.relativeMode) {
+                                                        ((normX - tracker.xRef).coerceIn(0f, 1f) * size.width)
+                                                    } else {
+                                                        position.x
+                                                    }
+                                                    path.add(Offset(
+                                                        liveX.coerceIn(0f, size.width - 1f),
+                                                        position.y.coerceIn(0f, size.height - 1f)
+                                                    ))
+                                                    currentOnLiveChange(emptySet(), path.toList())
+                                                }
+                                                BrushType.BLOCK -> {
+                                                    currentOnLiveChange(tracker.cellsForLive.toSet(), emptyList())
+                                                }
                                             }
-                                            path.add(Offset(
-                                                liveX.coerceIn(0f, size.width - 1f),
-                                                position.y.coerceIn(0f, size.height - 1f)
-                                            ))
-                                            currentOnLiveChange(emptySet(), path.toList())
-                                        }
-                                        if (brushType == "BLOCK" && isBrush) {
-                                            currentOnLiveChange(tracker.cellsForLive.toSet(), emptyList())
                                         }
                                     }
                                 }
@@ -1708,7 +1710,7 @@ class MainActivity : ComponentActivity() {
                     if (stroke.tool == "TRUE_FREE_DRAW") drawFreeDrawStroke(stroke, liveStrokeWidth, incomingAlpha * layerAlpha)
                 }
             }
-            drawGridLines(palette, accentBeats = true)
+            drawGridLines(palette, accentBeats = true, steps = project.steps, rows = project.rows)
             if (livePath.size == 1) {
                 drawCircle(palette.liveStroke, radius = liveStrokeWidth * 0.75f, center = livePath[0])
             } else if (livePath.size > 1) {
@@ -1748,10 +1750,13 @@ class MainActivity : ComponentActivity() {
 
     private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawGridLines(
         palette: AppThemePalette,
-        accentBeats: Boolean
+        accentBeats: Boolean,
+        steps: Int,
+        rows: Int
     ) {
-        val verticalSpacing = size.width / 68f
-        for (line in 0..68) {
+        val safeSteps = steps.coerceAtLeast(1)
+        val verticalSpacing = size.width / safeSteps.toFloat()
+        for (line in 0..safeSteps) {
             val x = line * verticalSpacing
             val strong = accentBeats && line % 4 == 0
             drawLine(
@@ -1761,8 +1766,9 @@ class MainActivity : ComponentActivity() {
                 strokeWidth = if (strong) 0.7f else 0.45f
             )
         }
-        val horizontalSpacing = size.height / 36f
-        for (line in 0..36) {
+        val safeRows = rows.coerceAtLeast(1)
+        val horizontalSpacing = size.height / safeRows.toFloat()
+        for (line in 0..safeRows) {
             val y = line * horizontalSpacing
             drawLine(palette.gridLine, Offset(0f, y), Offset(size.width, y), strokeWidth = 0.617f)
         }
@@ -1885,7 +1891,7 @@ class MainActivity : ComponentActivity() {
         if (cells.isEmpty()) return
         val activeLayer = project.selectedActiveLayer
         val before = activeLayer.strokes
-        val brushToolId = brushToolIdForBrushType(brushType)
+        val brushToolId = brushType.toolId
         val nextStrokes = applyStrokeEdit(
             before = before,
             activeTool = project.selectedTool,

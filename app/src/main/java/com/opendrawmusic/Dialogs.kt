@@ -569,11 +569,11 @@ internal fun ExportPopup(onWav: () -> Unit, onMidi: () -> Unit, onDismiss: () ->
 /** Settings popup (Figma "Settings" frame, scrollable 320 dp wide). */
 @Composable
 internal fun SettingsPopup(
-    brushType: String,
+    brushType: BrushType,
     brushSize: BrushSize,
     volume: Float,
     darkMode: Boolean,
-    onBrushTypeChange: (String) -> Unit,
+    onBrushTypeChange: (BrushType) -> Unit,
     onBrushSizeChange: (BrushSize) -> Unit,
     onVolumeChange: (Float) -> Unit,
     onDarkModeChange: (Boolean) -> Unit,
@@ -676,10 +676,10 @@ internal fun SettingsPopup(
                     Text("Brush type", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
                     Spacer(Modifier.height(12.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        BRUSH_TYPE_OPTIONS.forEach { (id, label) ->
-                            val selected = brushType == id
+                        BrushType.entries.forEach { option ->
+                            val selected = brushType == option
                             Button(
-                                onClick = { onBrushTypeChange(id) },
+                                onClick = { onBrushTypeChange(option) },
                                 modifier = Modifier.weight(1f).height(40.dp),
                                 shape = RoundedCornerShape(20.dp),
                                 border = BorderStroke(1.dp, palette.primary),
@@ -690,7 +690,7 @@ internal fun SettingsPopup(
                                 )
                             ) {
                                 Text(
-                                    label,
+                                    option.label,
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,

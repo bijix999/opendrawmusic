@@ -39,13 +39,10 @@ fun brushSizeFromSliderFraction(fraction: Float): BrushSize = when {
     else -> BrushSize.LARGE
 }
 
-val BRUSH_TYPE_OPTIONS: List<Pair<String, String>> = listOf(
-    "FREE_DRAW" to "Free draw",
-    "BLOCK" to "Block"
-)
-
-fun brushToolIdForBrushType(brushType: String): String =
-    if (brushType == "FREE_DRAW") "TRUE_FREE_DRAW" else "BRUSH"
+enum class BrushType(val label: String, val toolId: String) {
+    FREE_DRAW("Free draw", "TRUE_FREE_DRAW"),
+    BLOCK("Block", "BRUSH")
+}
 
 fun isLandscapeLayout(widthDp: Float, heightDp: Float): Boolean = widthDp > heightDp
 
@@ -352,18 +349,17 @@ data class MusicProject(
         fun fromJson(json: String): MusicProject {
             val root = JSONObject(json)
             val beats = root.optJSONObject("beats") ?: JSONObject()
-            val frameArray = root.optJSONArray("frames")
-            val hasFrames = frameArray != null && frameArray.length() > 0
+            val frameArray = root.optJSONArray("frames")?.takeIf { it.length() > 0 }
+            val hasFrames = frameArray != null
             val parsedSteps = root.optInt("steps", if (hasFrames) DEFAULT_STEPS else 24).coerceIn(1, 64)
             val parsedRows = if (hasFrames) {
-                if (root.has("rows")) root.optInt("rows", LEGACY_PITCH_LINES).coerceIn(1, 72)
-                else LEGACY_PITCH_LINES
+                root.optInt("rows", LEGACY_PITCH_LINES).coerceIn(1, 72)
             } else {
                 LEGACY_PITCH_LINES
             }
             val nonLegacyCellBound = parsedSteps * parsedRows
             val frames: List<ProjectFrame>
-            if (hasFrames && frameArray != null) {
+            if (frameArray != null) {
                 frames = buildList {
                     for (i in 0 until frameArray.length()) {
                         val entry = frameArray.optJSONObject(i) ?: continue
