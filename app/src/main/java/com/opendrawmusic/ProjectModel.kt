@@ -91,6 +91,34 @@ data class ProjectStroke(
 )
 
 /**
+ * Applies a brush or eraser edit to [before] strokes.
+ * Eraser removes an entire `TRUE_FREE_DRAW` stroke if any of its cells are touched,
+ * while trimming individual cells from `BRUSH` block strokes.
+ */
+fun applyStrokeEdit(
+    before: List<ProjectStroke>,
+    activeTool: String,
+    instrument: String,
+    brushToolId: String,
+    cells: Set<Int>,
+    points: List<Pair<Float, Float>>
+): List<ProjectStroke> {
+    if (cells.isEmpty()) return before
+    return if (activeTool == "ERASER") {
+        before.mapNotNull { stroke ->
+            if (stroke.tool == "TRUE_FREE_DRAW") {
+                if (stroke.cells.any(cells::contains)) null else stroke
+            } else {
+                val remaining = stroke.cells.filterNot(cells::contains)
+                if (remaining.isEmpty()) null else stroke.copy(cells = remaining)
+            }
+        }
+    } else {
+        before + ProjectStroke(instrument, brushToolId, points, cells.toList())
+    }
+}
+
+/**
  * One frame of the song. A frame is its own 24 x 36 grid of cells; different frames
  * hold different notes. Frames play sequentially (Run 7 §3.1).
  */

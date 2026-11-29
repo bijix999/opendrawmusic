@@ -596,20 +596,33 @@ internal fun SettingsPopup(
                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
                     Text("Brush type", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = DarkText)
                     Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("FREE_DRAW" to "Free draw", "BLOCK" to "Block").forEach { (id, label) ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            "FREE_DRAW" to "Free draw",
+                            "BLOCK" to "Block",
+                            "TRUE_FREE_DRAW" to "True Free Draw"
+                        ).forEach { (id, label) ->
                             val selected = brushType == id
                             Button(
                                 onClick = { onBrushTypeChange(id) },
                                 modifier = Modifier.weight(1f).height(40.dp),
                                 shape = RoundedCornerShape(20.dp),
                                 border = BorderStroke(1.dp, PrimaryPurple),
-                                contentPadding = PaddingValues(0.dp),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (selected) PrimaryPurple else LightBg,
                                     contentColor = if (selected) Color.White else PrimaryPurple
                                 )
-                            ) { Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium) }
+                            ) {
+                                Text(
+                                    label,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
 

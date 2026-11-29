@@ -987,16 +987,20 @@ class MainActivity : ComponentActivity() {
                     val cellW = size.width / project.steps
                     val cellH = size.height / project.rows
                     strokes.forEach { stroke ->
-                        val color = strokeColorFor(stroke)
-                        stroke.cells.forEach { cell ->
-                            val line = cell / project.steps
-                            val step = cell % project.steps
-                            if (line in 0 until project.rows && step in 0 until project.steps) {
-                                drawRect(
-                                    color,
-                                    topLeft = Offset(step * cellW, line * cellH),
-                                    size = Size(cellW.coerceAtLeast(1f), cellH.coerceAtLeast(1f))
-                                )
+                        if (stroke.tool == "TRUE_FREE_DRAW") {
+                            drawFreeDrawStroke(stroke, strokeWidth = 2f)
+                        } else {
+                            val color = strokeColorFor(stroke)
+                            stroke.cells.forEach { cell ->
+                                val line = cell / project.steps
+                                val step = cell % project.steps
+                                if (line in 0 until project.rows && step in 0 until project.steps) {
+                                    drawRect(
+                                        color,
+                                        topLeft = Offset(step * cellW, line * cellH),
+                                        size = Size(cellW.coerceAtLeast(1f), cellH.coerceAtLeast(1f))
+                                    )
+                                }
                             }
                         }
                     }
@@ -1153,6 +1157,7 @@ class MainActivity : ComponentActivity() {
             if (outgoingStrokes.isEmpty()) emptyMap()
             else buildMap<Int, Color> {
                 outgoingStrokes.forEach { stroke ->
+                    if (stroke.tool == "TRUE_FREE_DRAW") return@forEach
                     val color = strokeColorFor(stroke)
                     stroke.cells.forEach { put(it, color) }
                 }
@@ -1161,6 +1166,7 @@ class MainActivity : ComponentActivity() {
         val cellColors = remember(strokes, instrumentOptions, liveCells, brushType) {
             val colors = mutableMapOf<Int, Color>()
             strokes.forEach { stroke ->
+                if (stroke.tool == "TRUE_FREE_DRAW") return@forEach
                 val color = strokeColorFor(stroke)
                 stroke.cells.forEach { colors[it] = color }
             }
@@ -1196,7 +1202,8 @@ class MainActivity : ComponentActivity() {
                                         path.clear()
                                         currentOnCellsPainted(result.committedCells, result.committedPoints)
                                         currentOnAdvanceFrame()
-                                        if (brushType == "FREE_DRAW" && isBrush) {
+                                        val isLivePolyline = brushType == "FREE_DRAW" || brushType == "TRUE_FREE_DRAW"
+                                        if (isLivePolyline && isBrush) {
                                             val connY = ((result.connectionLine + 0.5f) / project.rows.toFloat()) * size.height
                                             path.add(Offset(0f, connY.coerceIn(0f, size.height - 1f)))
                                             currentOnLiveChange(emptySet(), path.toList())
@@ -1207,7 +1214,8 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                     is CrossFrameStrokeTracker.EventResult.Draw -> {
-                                        if (brushType == "FREE_DRAW" && isBrush) {
+                                        val isLivePolyline = brushType == "FREE_DRAW" || brushType == "TRUE_FREE_DRAW"
+                                        if (isLivePolyline && isBrush) {
                                             val liveX = if (tracker.relativeMode) {
                                                 ((normX - tracker.xRef).coerceIn(0f, 1f) * size.width)
                                             } else {
@@ -1275,13 +1283,20 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
-            drawGridLines(accentBeats = true)
-            // Live free-draw line (§3.5 Option A): a thin smooth line follows the finger.
             val liveStrokeWidth = when (brushSize) {
                 BrushSize.SMALL -> 3f
                 BrushSize.MEDIUM -> 6f
                 BrushSize.LARGE -> 10f
             }
+            if (outgoingAlpha > 0f) {
+                outgoingStrokes.forEach { stroke ->
+                    if (stroke.tool == "TRUE_FREE_DRAW") drawFreeDrawStroke(stroke, liveStrokeWidth, outgoingAlpha)
+                }
+            }
+            strokes.forEach { stroke ->
+                if (stroke.tool == "TRUE_FREE_DRAW") drawFreeDrawStroke(stroke, liveStrokeWidth, incomingAlpha)
+            }
+            drawGridLines(accentBeats = true)
             if (livePath.size == 1) {
                 drawCircle(Color(0xFF5146A5), radius = liveStrokeWidth * 0.75f, center = livePath[0])
             } else if (livePath.size > 1) {
@@ -1289,6 +1304,33 @@ class MainActivity : ComponentActivity() {
                     drawLine(Color(0xFF5146A5), livePath[i], livePath[i + 1], strokeWidth = liveStrokeWidth, cap = StrokeCap.Round)
                 }
             }
+        }
+    }
+
+    private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFreeDrawStroke(
+        stroke: ProjectStroke,
+        strokeWidth: Float,
+        alpha: Float = 1f
+    ) {
+        val pts = stroke.points
+        if (pts.isEmpty()) return
+        val color = strokeColorFor(stroke).let { it.copy(alpha = it.alpha * alpha) }
+        if (pts.size == 1) {
+            drawCircle(
+                color,
+                radius = strokeWidth * 0.75f,
+                center = Offset(pts[0].first * size.width, pts[0].second * size.height)
+            )
+            return
+        }
+        for (i in 0 until pts.lastIndex) {
+            drawLine(
+                color = color,
+                start = Offset(pts[i].first * size.width, pts[i].second * size.height),
+                end = Offset(pts[i + 1].first * size.width, pts[i + 1].second * size.height),
+                strokeWidth = strokeWidth,
+                cap = StrokeCap.Round
+            )
         }
     }
 
@@ -1426,14 +1468,15 @@ class MainActivity : ComponentActivity() {
     private fun editCells(cells: Set<Int>, points: List<Pair<Float, Float>>) {
         if (cells.isEmpty()) return
         val before = project.selectedStrokes
-        val nextStrokes = if (project.selectedTool == "ERASER") {
-            before.mapNotNull { stroke ->
-                val remaining = stroke.cells.filterNot(cells::contains)
-                if (remaining.isEmpty()) null else stroke.copy(cells = remaining)
-            }
-        } else {
-            before + ProjectStroke(project.selectedInstrument, "BRUSH", points, cells.toList())
-        }
+        val brushToolId = if (brushType == "TRUE_FREE_DRAW") "TRUE_FREE_DRAW" else "BRUSH"
+        val nextStrokes = applyStrokeEdit(
+            before = before,
+            activeTool = project.selectedTool,
+            instrument = project.selectedInstrument,
+            brushToolId = brushToolId,
+            cells = cells,
+            points = points
+        )
         if (nextStrokes == before) return
         editSelectedFrame(project.withFrameStrokes(project.selectedFrame, nextStrokes))
     }

@@ -67,7 +67,8 @@ class CrossFrameStrokeTracker(
             if (paintedCells.add(cell)) added.add(cell)
             cellsForLive.add(cell)
         }
-        points.add(clampedX to clampedY)
+        val pointX = if (relativeMode) (clampedX - xRef).coerceIn(0f, 1f) else clampedX
+        points.add(pointX to clampedY)
 
         if (isBrush && step == steps - 1) {
             val commitCells = paintedCells.toSet()
