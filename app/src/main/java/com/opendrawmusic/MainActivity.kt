@@ -140,10 +140,12 @@ class MainActivity : ComponentActivity() {
     private val frameHistory = FrameHistory()
 
     private val loadedSoundFonts = linkedMapOf<String, LoadedSoundFont>()
-    private var coreExtraOptions: List<InstrumentOption> = emptyList()
     private var hiddenSampleNames by mutableStateOf(emptySet<String>())
     private var soundFontRevision by mutableIntStateOf(0)
-    private var instrumentOptions by mutableStateOf(InstrumentCatalog.coreOptions())
+    private var coreInstrumentOptions by mutableStateOf(InstrumentCatalog.coreOptions())
+    private var additionalInstrumentOptions by mutableStateOf(emptyList<InstrumentOption>())
+    private val instrumentOptions: List<InstrumentOption>
+        get() = coreInstrumentOptions + additionalInstrumentOptions
 
     private val openProject = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importProject(uri)
@@ -245,75 +247,26 @@ class MainActivity : ComponentActivity() {
                 Log.w("OpenDrawMusic", "Bundled-entry migration skipped", e)
             }
 
-            // Parse presets from the single bundled core SoundFont (core.sf2 = merged bundle)
+            // Parse presets from the single bundled GeneralUser GS SoundFont (core.sf2)
             val corePath = File(filesDir, "core.sf2")
             val corePresets = try { Sf2Parser.parsePresets(corePath) } catch (e: Exception) {
                 Log.e("OpenDrawMusic", "Failed to parse core bundle presets", e)
                 emptyList()
             }
-            val curatedIds = instruments.map { it.id }.toSet()
-            val curatedPairs = instruments.map { 0 to it.program }.toSet()
-            val coreCurated = InstrumentCatalog.coreOptions()
-            val coreExtras = corePresets
-                .filterNot { (it.bank to it.program) in curatedPairs }
-                .map { p ->
-                    InstrumentOption(
-                        id = InstrumentCatalog.customId(CORE_SOUNDFONT_ID, p.bank, p.program),
-                        name = p.name,
-                        group = categoryForPreset(p.bank, p.program),
-                        soundFontId = CORE_SOUNDFONT_ID,
-                        bank = p.bank,
-                        program = p.program
-                    )
-                }
+            val coreAll = InstrumentCatalog.coreAllOptions(corePresets)
 
-            // Load any user-added extra SoundFonts
-            val entries = SoundFontRegistry.loadEntries(this)
-            Log.i("OpenDrawMusic", "User SoundFont registry entries=${entries.size}")
-            val loaded = linkedMapOf<String, LoadedSoundFont>()
-            val custom = mutableListOf<InstrumentOption>()
-            var loadedCount = 0
-            for (entry in entries) {
-                val file = SoundFontRegistry.fileFor(this, entry)
-                if (!file.exists() && entry.bundledAsset != null) {
-                    try {
-                        assets.open(entry.bundledAsset).use { input -> file.outputStream().use { input.copyTo(it) } }
-                    } catch (e: Exception) {
-                        Log.e("OpenDrawMusic", "Failed to restore bundled asset ${entry.displayName}", e)
-                    }
-                }
-                if (!file.exists()) {
-                    Log.w("OpenDrawMusic", "SoundFont file missing: ${file.absolutePath}")
-                    continue
-                }
-                val presets = try { Sf2Parser.parsePresets(file) } catch (e: Exception) {
-                    Log.e("OpenDrawMusic", "Preset parse failed for ${entry.displayName}", e)
-                    emptyList()
-                }
-                Log.i("OpenDrawMusic", "Loading extra SoundFont ${entry.displayName} presets=${presets.size} path=${file.absolutePath}")
-                val sfid = loadExtraSoundFont(file.absolutePath)
-                Log.i("OpenDrawMusic", "Loaded extra SoundFont ${entry.displayName} sfid=$sfid")
-                if (sfid >= 0) {
-                    loaded[entry.id] = LoadedSoundFont(entry, sfid, presets)
-                    custom += InstrumentCatalog.customOptions(entry, presets)
-                    loadedCount++
-                } else {
-                    Log.w("OpenDrawMusic", "Synth failed to load ${entry.displayName}")
-                }
-            }
-
+            // Extra soundfonts remain on disk in filesDir/soundfonts/ and are NOT auto-loaded at startup;
+            // they load only when imported/selected into Additional Loaded Instrument.
             val hiddenSamples = SoundFontRegistry.hiddenSampleNames(this)
-            val options = coreCurated + coreExtras + custom
             runOnUiThread {
-                coreExtraOptions = coreExtras
                 hiddenSampleNames = hiddenSamples
                 loadedSoundFonts.clear()
-                loadedSoundFonts.putAll(loaded)
                 soundFontRevision++
-                instrumentOptions = options
-                status = "Bundle loaded: ${corePresets.size} preset(s) + $loadedCount user SoundFont(s)"
+                coreInstrumentOptions = coreAll
+                additionalInstrumentOptions = emptyList()
+                status = "GeneralUser GS loaded: ${coreAll.size} preset(s)"
             }
-            Log.i("OpenDrawMusic", "initializeSoundFonts done corePresets=${corePresets.size} coreExtras=${coreExtras.size} userLoaded=$loadedCount")
+            Log.i("OpenDrawMusic", "initializeSoundFonts done corePresets=${corePresets.size} coreAll=${coreAll.size}")
         } catch (error: Throwable) {
             Log.e("OpenDrawMusic", "initializeSoundFonts failed", error)
             runOnUiThread { status = "SoundFont init failed: ${error.message ?: error::class.java.simpleName}" }
@@ -573,7 +526,7 @@ class MainActivity : ComponentActivity() {
         picker?.let { kind ->
             when (kind) {
                 "instrument" -> InstrumentPickerDialog(
-                    options = instrumentOptions,
+                    options = coreInstrumentOptions,
                     selected = project.selectedInstrument,
                     onDismiss = { picker = null },
                     onSelect = { id ->
@@ -1792,8 +1745,8 @@ class MainActivity : ComponentActivity() {
             loadedSoundFonts[entry.id] = LoadedSoundFont(entry, sfid, presets)
             hiddenSampleNames = SoundFontRegistry.hiddenSampleNames(this)
             soundFontRevision++
-            instrumentOptions = InstrumentCatalog.coreOptions() + coreExtraOptions + loadedSoundFonts.values.flatMap { l -> InstrumentCatalog.customOptions(l.entry, l.presets) }
-            status = "Loaded ${entry.displayName} (${presets.size} presets)"
+            additionalInstrumentOptions = loadedSoundFonts.values.flatMap { l -> InstrumentCatalog.customOptions(l.entry, l.presets) }
+            status = "Loaded ${entry.displayName} (${presets.size} presets) into Additional"
         } catch (error: Exception) {
             status = "Add SoundFont failed: ${error.message ?: "error"}"
         }
@@ -1806,7 +1759,7 @@ class MainActivity : ComponentActivity() {
             SoundFontRegistry.removeEntry(this, entry.id)
             loadedSoundFonts.remove(entry.id)
             soundFontRevision++
-            instrumentOptions = InstrumentCatalog.coreOptions() + coreExtraOptions + loadedSoundFonts.values.flatMap { l -> InstrumentCatalog.customOptions(l.entry, l.presets) }
+            additionalInstrumentOptions = loadedSoundFonts.values.flatMap { l -> InstrumentCatalog.customOptions(l.entry, l.presets) }
             val currentOption = resolveOption(project.selectedInstrument)
             if (currentOption == null || currentOption.soundFontId == entry.id) {
                 project = project.copy(selectedInstrument = "SF_SOFT_KEY", updatedAt = System.currentTimeMillis())

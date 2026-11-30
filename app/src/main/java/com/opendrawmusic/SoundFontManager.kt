@@ -320,6 +320,30 @@ object InstrumentCatalog {
         )
     }
 
+    /**
+     * Builds the complete 1-to-1 GeneralUser GS option list from [corePresets],
+     * preserving the 17 curated core IDs and adding every remaining unique (bank, program)
+     * strictly within the 17 [presetCategories].
+     */
+    fun coreAllOptions(corePresets: List<SoundFontPreset>): List<InstrumentOption> {
+        val curated = coreOptions()
+        val seenPairs = curated.map { it.bank to it.program }.toMutableSet()
+        val extras = mutableListOf<InstrumentOption>()
+        for (p in corePresets) {
+            val pair = p.bank to p.program
+            if (!seenPairs.add(pair)) continue
+            extras += InstrumentOption(
+                id = customId(CORE_SOUNDFONT_ID, p.bank, p.program),
+                name = p.name,
+                group = categoryForPreset(p.bank, p.program),
+                soundFontId = CORE_SOUNDFONT_ID,
+                bank = p.bank,
+                program = p.program
+            )
+        }
+        return curated + extras
+    }
+
     fun customOptions(entry: SoundFontEntry, presets: List<SoundFontPreset>): List<InstrumentOption> =
         presets.map { p ->
             InstrumentOption(
