@@ -526,7 +526,8 @@ class MainActivity : ComponentActivity() {
         picker?.let { kind ->
             when (kind) {
                 "instrument" -> InstrumentPickerDialog(
-                    options = coreInstrumentOptions,
+                    coreOptions = coreInstrumentOptions,
+                    additionalOptions = additionalInstrumentOptions,
                     selected = project.selectedInstrument,
                     onDismiss = { picker = null },
                     onSelect = { id ->

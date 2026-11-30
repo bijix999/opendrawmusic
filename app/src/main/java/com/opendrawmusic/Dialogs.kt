@@ -133,14 +133,17 @@ internal fun PurpleSlider(
 
 @Composable
 internal fun InstrumentPickerDialog(
-    options: List<InstrumentOption>,
+    coreOptions: List<InstrumentOption>,
+    additionalOptions: List<InstrumentOption>,
     selected: String,
     onDismiss: () -> Unit,
     onSelect: (String) -> Unit
 ) {
     val palette = LocalAppPalette.current
     var activeCategory by remember { mutableStateOf<String?>(null) }
-    val grouped = remember(options) { options.groupBy { it.group } }
+    var showAdditional by remember { mutableStateOf(false) }
+    val activeOptions = if (showAdditional) additionalOptions else coreOptions
+    val grouped = remember(activeOptions) { activeOptions.groupBy { it.group } }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             modifier = Modifier
@@ -161,11 +164,65 @@ internal fun InstrumentPickerDialog(
             ) {
                 val currentCategory = activeCategory
                 if (currentCategory == null) {
-                    Text(
-                        "Instrument",
-                        style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 22.sp, color = palette.textPrimary),
-                        modifier = Modifier.fillMaxWidth().height(36.dp).padding(horizontal = 5.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(36.dp)
+                            .padding(horizontal = 5.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (showAdditional) "Additional Loaded Instrument" else "Instrument",
+                            style = TextStyle(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = if (showAdditional) 17.sp else 22.sp,
+                                color = palette.textPrimary
+                            ),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 6.dp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (showAdditional) palette.primary.copy(alpha = 0.16f) else Color.Transparent
+                                )
+                                .semantics {
+                                    contentDescription = if (showAdditional) {
+                                        "Switch ke Instrument"
+                                    } else {
+                                        "Switch ke Additional Loaded Instrument"
+                                    }
+                                }
+                                .clickable {
+                                    showAdditional = !showAdditional
+                                    activeCategory = null
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(
+                                painter = painterResource(R.drawable.ic_switch_soundfont),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                colorFilter = ColorFilter.tint(
+                                    if (showAdditional) palette.primaryText else palette.textPrimary,
+                                    BlendMode.SrcIn
+                                )
+                            )
+                        }
+                    }
+                    if (showAdditional && additionalOptions.isEmpty()) {
+                        Text(
+                            text = "Belum ada soundfont tambahan dimuat",
+                            fontSize = 12.sp,
+                            color = palette.textSecondary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                     presetCategories.forEach { group ->
                         val hex = InstrumentPalette.categoryColorHex(group) ?: "#6750A4"
                         InstrumentPickerRow(
