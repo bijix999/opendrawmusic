@@ -692,17 +692,28 @@ class MainActivity : ComponentActivity() {
     private fun strokeColorFor(stroke: ProjectStroke): Color {
         val option = resolveOption(stroke.instrument)
         if (option != null) {
+            if (option.soundFontId != CORE_SOUNDFONT_ID) {
+                val loaded = loadedSoundFonts[option.soundFontId]
+                val sfKey = loaded?.metadata?.inam?.ifBlank { loaded.entry.displayName }
+                    ?: loaded?.entry?.displayName
+                    ?: option.soundFontId
+                val hex = InstrumentPalette.additionalBrushColorHex(
+                    soundFontKey = sfKey,
+                    bank = option.bank,
+                    program = option.program,
+                    presetName = option.name,
+                    category = option.group
+                )
+                return Color(InstrumentPalette.parseColor(hex))
+            }
             InstrumentPalette.colorHex(option.bank, option.program)?.let { hex ->
                 return Color(InstrumentPalette.parseColor(hex))
             }
+            InstrumentPalette.categoryColorHex(option.group)?.let { hex ->
+                return Color(InstrumentPalette.parseColor(hex))
+            }
         }
-        return when (option?.group) {
-            "Chromatic percussion" -> Color(0xFFEEA63A)
-            "Guitar", "Bass" -> Color(0xFF4F9D8F)
-            "Synth lead" -> Color(0xFFE56B6F)
-            "Organ", "Brass" -> Color(0xFF8269C6)
-            else -> if (option?.soundFontId != CORE_SOUNDFONT_ID) Color(0xFF2E8B57) else Color(0xFF5146A5)
-        }
+        return Color(0xFF5146A5)
     }
 
     /**
@@ -1736,16 +1747,17 @@ class MainActivity : ComponentActivity() {
             val name = uri.lastPathSegment ?: "soundfont.sf2"
             val entry = SoundFontRegistry.addUserSoundFont(this, name, bytes)
             val file = SoundFontRegistry.fileFor(this, entry)
-            val presets = Sf2Parser.parsePresets(file)
+            val parsed = Sf2Parser.parseSoundFont(file)
+            val presets = parsed.presets
             val sfid = loadExtraSoundFont(file.absolutePath)
             if (sfid < 0) {
                 status = "Added ${entry.displayName} but failed to load in synth"
                 return
             }
-            loadedSoundFonts[entry.id] = LoadedSoundFont(entry, sfid, presets)
+            loadedSoundFonts[entry.id] = LoadedSoundFont(entry, sfid, presets, parsed.metadata)
             hiddenSampleNames = SoundFontRegistry.hiddenSampleNames(this)
             soundFontRevision++
-            additionalInstrumentOptions = loadedSoundFonts.values.flatMap { l -> InstrumentCatalog.customOptions(l.entry, l.presets) }
+            additionalInstrumentOptions = loadedSoundFonts.values.flatMap { l -> InstrumentCatalog.customOptions(l.entry, l.presets, l.metadata) }
             status = "Loaded ${entry.displayName} (${presets.size} presets) into Additional"
         } catch (error: Exception) {
             status = "Add SoundFont failed: ${error.message ?: "error"}"
@@ -1759,7 +1771,7 @@ class MainActivity : ComponentActivity() {
             SoundFontRegistry.removeEntry(this, entry.id)
             loadedSoundFonts.remove(entry.id)
             soundFontRevision++
-            additionalInstrumentOptions = loadedSoundFonts.values.flatMap { l -> InstrumentCatalog.customOptions(l.entry, l.presets) }
+            additionalInstrumentOptions = loadedSoundFonts.values.flatMap { l -> InstrumentCatalog.customOptions(l.entry, l.presets, l.metadata) }
             val currentOption = resolveOption(project.selectedInstrument)
             if (currentOption == null || currentOption.soundFontId == entry.id) {
                 project = project.copy(selectedInstrument = "SF_SOFT_KEY", updatedAt = System.currentTimeMillis())

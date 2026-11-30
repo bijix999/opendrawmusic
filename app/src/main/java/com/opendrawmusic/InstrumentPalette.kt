@@ -4,6 +4,10 @@ import android.content.Context
 import android.graphics.Color as AndroidColor
 import androidx.compose.ui.graphics.Color
 import org.json.JSONObject
+import java.security.MessageDigest
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * Instrument colour + icon palette from the ORIGINAL app's verified data (Run 7 §3.7).
@@ -73,6 +77,8 @@ object InstrumentPalette {
         "Drum kits" to "#BB434E"
     )
 
+    private var allGsHexes: Set<String> = CATEGORY_MAIN_COLORS.values.map { it.uppercase() }.toSet()
+
     /** PROPOSAL source instrument per category (from the extraction report). */
     val CATEGORY_MAIN_COLOR_SOURCES: Map<String, String> = mapOf(
         "Piano" to "SF Clavinet",
@@ -131,6 +137,12 @@ object InstrumentPalette {
         }
         if (b120.isNotEmpty()) map[120] = b120
         byBankProgram = map
+        allGsHexes = buildSet {
+            CATEGORY_MAIN_COLORS.values.forEach { add(it.uppercase()) }
+            map.values.forEach { perBank ->
+                perBank.values.forEach { entry -> add(entry.color.uppercase()) }
+            }
+        }
 
         val pkg = context.packageName
         val ids = mutableMapOf<String, Int>()
@@ -198,4 +210,79 @@ object InstrumentPalette {
     }
 
     fun glyphColorHex(hex: String): Color = glyphColor(parseColor(hex))
+
+    fun allGsColorHexes(): Set<String> = allGsHexes
+
+    /**
+     * Generates a deterministic #RRGGBB brush color for an Additional SoundFont preset,
+     * derived from its metadata/identity and guaranteed distinct from all [forbiddenHexes] GS colors.
+     */
+    fun additionalBrushColorHex(
+        soundFontKey: String,
+        bank: Int,
+        program: Int,
+        presetName: String,
+        category: String,
+        forbiddenHexes: Set<String> = allGsHexes
+    ): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("$soundFontKey|$bank|$program|$presetName|$category".toByteArray(Charsets.UTF_8))
+        val h0 = ((digest[0].toInt() and 0xFF) shl 8) or (digest[1].toInt() and 0xFF)
+        val s0 = digest[2].toInt() and 0xFF
+        val l0 = digest[3].toInt() and 0xFF
+
+        val baseHue = (h0 / 65535f) * 360f
+        val baseSat = 0.58f + (s0 / 255f) * 0.28f
+        val baseLight = 0.38f + (l0 / 255f) * 0.20f
+
+        val forbiddenRgb = forbiddenHexes.mapNotNull { parseRgbOrNull(it) }
+        for (attempt in 0 until 360) {
+            val hue = (baseHue + attempt * 17f) % 360f
+            val sat = (baseSat + (attempt % 3) * 0.04f).coerceIn(0.55f, 0.90f)
+            val light = (baseLight + ((attempt / 3) % 3 - 1) * 0.05f).coerceIn(0.35f, 0.62f)
+            val (r, g, b) = hslToRgb(hue, sat, light)
+            val candidateHex = String.format("#%02X%02X%02X", r, g, b)
+            if (candidateHex in forbiddenHexes) continue
+            val farEnough = forbiddenRgb.all { (fr, fg, fb) ->
+                val dr = (r - fr).toDouble()
+                val dg = (g - fg).toDouble()
+                val db = (b - fb).toDouble()
+                sqrt(dr * dr + dg * dg + db * db) >= 28.0
+            }
+            if (farEnough) return candidateHex
+        }
+        return "#1E90FF".takeIf { it !in forbiddenHexes } ?: "#2B8A9E"
+    }
+
+    private fun parseRgbOrNull(hex: String): Triple<Int, Int, Int>? {
+        val clean = hex.trim().removePrefix("#")
+        val rgb = when (clean.length) {
+            6 -> clean
+            8 -> clean.substring(2)
+            else -> return null
+        }
+        val r = rgb.substring(0, 2).toIntOrNull(16) ?: return null
+        val g = rgb.substring(2, 4).toIntOrNull(16) ?: return null
+        val b = rgb.substring(4, 6).toIntOrNull(16) ?: return null
+        return Triple(r, g, b)
+    }
+
+    private fun hslToRgb(h: Float, s: Float, l: Float): Triple<Int, Int, Int> {
+        val c = (1f - abs(2f * l - 1f)) * s
+        val x = c * (1f - abs((h / 60f) % 2f - 1f))
+        val m = l - c / 2f
+        val (r1, g1, b1) = when {
+            h < 60f -> Triple(c, x, 0f)
+            h < 120f -> Triple(x, c, 0f)
+            h < 180f -> Triple(0f, c, x)
+            h < 240f -> Triple(0f, x, c)
+            h < 300f -> Triple(x, 0f, c)
+            else -> Triple(c, 0f, x)
+        }
+        return Triple(
+            ((r1 + m) * 255f).roundToInt().coerceIn(0, 255),
+            ((g1 + m) * 255f).roundToInt().coerceIn(0, 255),
+            ((b1 + m) * 255f).roundToInt().coerceIn(0, 255)
+        )
+    }
 }

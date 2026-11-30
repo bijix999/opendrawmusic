@@ -68,10 +68,23 @@ data class InstrumentOption(
     val program: Int
 )
 
+data class Sf2Metadata(
+    val inam: String = "",
+    val iprd: String = "",
+    val icmt: String = "",
+    val isft: String = ""
+)
+
+data class Sf2ParseResult(
+    val metadata: Sf2Metadata,
+    val presets: List<SoundFontPreset>
+)
+
 data class LoadedSoundFont(
     val entry: SoundFontEntry,
     val sfid: Int,
-    val presets: List<SoundFontPreset>
+    val presets: List<SoundFontPreset>,
+    val metadata: Sf2Metadata = Sf2Metadata()
 )
 
 data class SoundFontPreset(val bank: Int, val program: Int, val name: String)
@@ -240,19 +253,25 @@ object SoundFontRegistry {
 }
 
 object Sf2Parser {
-    fun parsePresets(file: File): List<SoundFontPreset> {
+    fun parsePresets(file: File): List<SoundFontPreset> = parseSoundFont(file).presets
+
+    fun parsePresets(data: ByteArray): List<SoundFontPreset> = parseSoundFont(data).presets
+
+    fun parseSoundFont(file: File): Sf2ParseResult {
         RandomAccessFile(file, "r").use { raf ->
             val size = raf.length().toInt().coerceAtLeast(0)
             val data = ByteArray(size)
             raf.readFully(data)
-            return parsePresets(data)
+            return parseSoundFont(data)
         }
     }
 
-    fun parsePresets(data: ByteArray): List<SoundFontPreset> {
-        if (data.size < 12) return emptyList()
-        if (String(data, 0, 4, Charsets.US_ASCII) != "RIFF") return emptyList()
-        if (String(data, 8, 4, Charsets.US_ASCII) != "sfbk") return emptyList()
+    fun parseSoundFont(data: ByteArray): Sf2ParseResult {
+        if (data.size < 12) return Sf2ParseResult(Sf2Metadata(), emptyList())
+        if (String(data, 0, 4, Charsets.US_ASCII) != "RIFF") return Sf2ParseResult(Sf2Metadata(), emptyList())
+        if (String(data, 8, 4, Charsets.US_ASCII) != "sfbk") return Sf2ParseResult(Sf2Metadata(), emptyList())
+        var metadata = Sf2Metadata()
+        var presets: List<SoundFontPreset> = emptyList()
         var i = 12
         while (i + 8 <= data.size) {
             val cid = String(data, i, 4, Charsets.US_ASCII)
@@ -260,14 +279,41 @@ object Sf2Parser {
             val ds = i + 8
             val de = (ds + csize).coerceAtMost(data.size)
             if (cid == "LIST" && ds + 4 <= de) {
-                val ltype = String(data, ds, 4, Charsets.US_ASCII)
-                if (ltype == "pdta") {
-                    return parsePdta(data, ds + 4, de)
+                when (String(data, ds, 4, Charsets.US_ASCII)) {
+                    "INFO" -> metadata = parseInfo(data, ds + 4, de)
+                    "pdta" -> presets = parsePdta(data, ds + 4, de)
                 }
             }
             i = ds + csize + (csize and 1)
         }
-        return emptyList()
+        return Sf2ParseResult(metadata, presets)
+    }
+
+    private fun parseInfo(data: ByteArray, start: Int, end: Int): Sf2Metadata {
+        var inam = ""
+        var iprd = ""
+        var icmt = ""
+        var isft = ""
+        var i = start
+        while (i + 8 <= end) {
+            val cid = String(data, i, 4, Charsets.US_ASCII)
+            val csize = leInt(data, i + 4)
+            val ds = i + 8
+            val de = (ds + csize).coerceAtMost(end)
+            if (de > ds) {
+                val raw = data.copyOfRange(ds, de)
+                val nul = raw.indexOf(0)
+                val text = String(raw, 0, if (nul >= 0) nul else raw.size, Charsets.ISO_8859_1).trim()
+                when (cid) {
+                    "INAM" -> inam = text
+                    "IPRD" -> iprd = text
+                    "ICMT" -> icmt = text
+                    "ISFT" -> isft = text
+                }
+            }
+            i = ds + csize + (csize and 1)
+        }
+        return Sf2Metadata(inam = inam, iprd = iprd, icmt = icmt, isft = isft)
     }
 
     private fun parsePdta(data: ByteArray, start: Int, end: Int): List<SoundFontPreset> {
@@ -344,12 +390,16 @@ object InstrumentCatalog {
         return curated + extras
     }
 
-    fun customOptions(entry: SoundFontEntry, presets: List<SoundFontPreset>): List<InstrumentOption> =
+    fun customOptions(
+        entry: SoundFontEntry,
+        presets: List<SoundFontPreset>,
+        metadata: Sf2Metadata = Sf2Metadata()
+    ): List<InstrumentOption> =
         presets.map { p ->
             InstrumentOption(
                 id = customId(entry.id, p.bank, p.program),
                 name = p.name,
-                group = entry.displayName,
+                group = classifyAdditionalPreset(p.name, p.bank, p.program, metadata),
                 soundFontId = entry.id,
                 bank = p.bank,
                 program = p.program
@@ -359,6 +409,50 @@ object InstrumentCatalog {
     fun customId(soundFontId: String, bank: Int, program: Int): String = "sf:$soundFontId:$bank:$program"
 
     fun isCustomId(id: String): Boolean = id.startsWith("sf:")
+}
+
+private val presetKeywordRules: List<Pair<String, List<String>>> = listOf(
+    "Drum kits" to listOf("drum kit", "drums", "drumset", "808 kit", "909 kit", "trap kit", "kit"),
+    "Synth pad" to listOf("synth pad", "warm pad", "pad", "sweep", "fantasia", "halo", "bowed", "polysynth"),
+    "Synth lead" to listOf("synth lead", "lead", "saw", "square", "8 bit", "8-bit", "chiptune", "calliope", "chiff", "charang"),
+    "Synth effects" to listOf("synth fx", "crystal", "atmosphere", "brightness", "rain", "soundtrack", "goblins", "echoes", "sci-fi"),
+    "Chromatic percussion" to listOf("marimba", "vibraphone", "xylophone", "glockenspiel", "celesta", "celeste", "chime", "tubular", "music box", "dulcimer", "kalimba"),
+    "Piano" to listOf("piano", "grand", "epiano", "e.piano", "rhodes", "wurli", "harpsichord", "clavinet", "clav", "honky"),
+    "Organ" to listOf("organ", "accordion", "harmonica", "bandoneon", "reed organ"),
+    "Guitar" to listOf("guitar", "nylon", "steel", "ukulele", "pluck", "strat", "les paul", "tele"),
+    "Bass" to listOf("bass", "sub", "808 bass", "slap"),
+    "Strings" to listOf("violin", "viola", "cello", "contrabass", "fiddle", "harp", "pizzicato", "tremolo strings"),
+    "Ensemble" to listOf("strings", "ensemble", "choir", "voice", "aahs", "oohs", "orchestra"),
+    "Brass" to listOf("trumpet", "trombone", "tuba", "french horn", "horn", "brass", "flugel"),
+    "Reed" to listOf("sax", "oboe", "english horn", "bassoon", "clarinet"),
+    "Pipe" to listOf("flute", "piccolo", "recorder", "pan flute", "ocarina", "shakuhachi", "whistle", "pipe"),
+    "Ethnic" to listOf("sitar", "banjo", "shamisen", "koto", "bagpipe", "shanai", "oud", "erhu", "ethnic"),
+    "Percussive" to listOf("timpani", "taiko", "tom", "agogo", "steel drum", "woodblock", "wood block", "cymbal", "bell", "percussion", "perc"),
+    "Sound effects" to listOf("sfx", "fx", "seashore", "bird", "telephone", "helicopter", "applause", "gunshot", "wind", "thunder", "effect")
+)
+
+/**
+ * Classifies an Additional SoundFont preset into one of the 17 [presetCategories]
+ * using its bank, preset name keywords, SF2 INFO metadata, and GM program fallback.
+ */
+fun classifyAdditionalPreset(
+    presetName: String,
+    bank: Int,
+    program: Int,
+    metadata: Sf2Metadata = Sf2Metadata()
+): String {
+    if (bank >= DRUM_BANK) return "Drum kits"
+    val lowerName = presetName.lowercase()
+    for ((category, keywords) in presetKeywordRules) {
+        if (keywords.any { kw -> lowerName.contains(kw) }) return category
+    }
+    val metaHint = "${metadata.inam} ${metadata.iprd}".lowercase().trim()
+    if (metaHint.isNotEmpty()) {
+        for ((category, keywords) in presetKeywordRules) {
+            if (keywords.any { kw -> metaHint.contains(kw) }) return category
+        }
+    }
+    return categoryForPreset(bank, program)
 }
 
 fun resolveInstrument(id: String, extraOptions: List<InstrumentOption>): InstrumentOption? {
