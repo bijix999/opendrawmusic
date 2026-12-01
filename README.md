@@ -11,15 +11,23 @@ across frames, playing the sequence with FluidSynth, and exporting it as WAV or 
 
 ## Features
 
-- 24-step by 36-pitch-line note grid.
-- Instrument, key, and musical-scale selection.
-- Free-draw and block brush modes, plus an eraser.
-- Tempo control and looped playback.
-- Multiple frames that play in sequence.
-- Per-frame undo and redo.
+- 32-step by 48-pitch-line grid with square cells and vertical scrolling; legacy
+  24 × 36 projects remain supported.
+- Live brush note preview through FluidSynth, a real-time row indicator and canvas
+  highlight, fast-swipe note interpolation, and naturally overlapping note decay.
+- Free draw polyline and Block brush types, plus an eraser; Small, Medium, and Large
+  sizes cover 1 × 1, 2 × 2, and 3 × 3 cells.
+- 287 bundled GeneralUser GS presets across 17 instrument categories, plus support
+  for importing additional `.sf2` SoundFonts.
+- Key and musical-scale selection, tempo control, looped playback, and frame-based
+  song arrangement.
+- Unlimited instrument layers per frame, with visibility controls, reordering, and
+  per-layer undo and redo.
+- Standard MIDI (`.mid` / `.midi`) import as a new project or as a layer, and WAV or
+  MIDI export for the frame sequence.
 - Starter projects and a private on-device project library.
-- WAV and MIDI export for the complete frame sequence.
-- Bundled GeneralUser GS SoundFont and support for importing additional `.sf2` files.
+- Portrait and two-column Landscape layouts that preserve state across rotation, plus
+  Light and Dark themes with a saved theme preference.
 
 ## Requirements
 
@@ -34,8 +42,7 @@ across frames, playing the sequence with FluidSynth, and exporting it as WAV or 
 
 - Git.
 - Android Studio with Android SDK Platform 36, Android NDK, and CMake 3.22.1.
-- JDK 17 or newer. JDK 21 is recommended; the project has previously been built with
-  Microsoft OpenJDK 21.0.13.102.
+- JDK 21. JDK 25 is incompatible with the Kotlin toolchain used by this project.
 - The checked-in Gradle wrapper downloads Gradle 8.12 as needed.
 
 The project uses Android Gradle Plugin 8.9.1, Kotlin 2.1.20, compile SDK 36, and Java /
@@ -72,7 +79,7 @@ Studio creates or updates it with the local Android SDK path. Do not commit that
    - CMake 3.22.1.
    - Android SDK Platform-Tools (includes `adb`).
 3. In **Settings > Build, Execution, Deployment > Build Tools > Gradle**, choose a
-   Gradle JDK version 17 or newer. JDK 21 is recommended.
+   Gradle JDK 21.
 4. Allow Android Studio to sync the project and download the declared dependencies.
 5. Connect an Android device or start an emulator using `arm64-v8a` or `x86_64`.
 
@@ -89,7 +96,7 @@ and compiled for both ABIs, with no Android Studio running).
 
 ### Prerequisites
 
-- JDK 17 or newer (JDK 21 recommended; verified with Microsoft OpenJDK 21.0.13.102).
+- JDK 21 (JDK 25 is incompatible with the Kotlin toolchain used by this project).
 - Android SDK directory containing:
   - `platforms/android-36`
   - an NDK (Side by side) install — no `ndkVersion` is pinned in
@@ -114,7 +121,7 @@ machine is:
 | Item | Value |
 |---|---|
 | `ANDROID_HOME` | `C:\Android` (also set in `local.properties` as `sdk.dir`) |
-| JDK (`JAVA_HOME`) | `C:\Program Files\Microsoft\jdk-21.0.13.102-hotspot` |
+| JDK (`JAVA_HOME`) | `C:\Program Files\Java\jdk-21` |
 | NDK | `C:\Android\ndk\27.0.12077973` |
 | CMake | `C:\Android\cmake\3.22.1` |
 | `adb` | `C:\Android\platform-tools\adb.exe` |
@@ -128,9 +135,9 @@ uncommitted, as described above.
 Windows (PowerShell):
 
 ```powershell
-$env:JAVA_HOME = "C:\Program Files\Microsoft\jdk-21.0.13.102-hotspot"
+$env:JAVA_HOME = "C:\Program Files\Java\jdk-21"
 $env:Path = "$env:JAVA_HOME\bin;$env:Path"
-.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --no-daemon
 
 C:\Android\platform-tools\adb.exe devices -l
 C:\Android\platform-tools\adb.exe install -r ".\app\build\outputs\apk\debug\app-debug.apk"
@@ -143,7 +150,7 @@ macOS or Linux:
 export JAVA_HOME="/path/to/jdk-21"
 export PATH="$JAVA_HOME/bin:$PATH"
 export ANDROID_HOME="/path/to/android-sdk"
-./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --no-daemon
 
 adb devices -l
 adb install -r ./app/build/outputs/apk/debug/app-debug.apk
@@ -167,13 +174,17 @@ Run these commands from the project root.
 ### Windows PowerShell
 
 ```powershell
-.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+$env:JAVA_HOME = "C:\Program Files\Java\jdk-21"
+$env:Path = "$env:JAVA_HOME\bin;$env:Path"
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --no-daemon
 ```
 
 ### macOS or Linux
 
 ```bash
-./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+export JAVA_HOME="/path/to/jdk-21"
+export PATH="$JAVA_HOME/bin:$PATH"
+./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --no-daemon
 ```
 
 The debug APK is written to:
@@ -222,68 +233,80 @@ separator for your shell.
 
 ## Use the app
 
-![Drawing notes on the grid and playing them back](docs/assets/usage-draw-play.gif)
+### 1. Draw & Live Note Preview
 
-*Real screen recording from the app: drag on the grid to draw a melody, then
-tap **Play**.*
+![Draw on the grid with real-time pitch feedback and play the result](docs/assets/usage-draw-play.gif)
 
-### Quick start
+Drag on the grid to draw. The `Line X: <Note>` readout and active-row highlight follow
+the brush; FluidSynth previews the note for each new row, interpolating fast sweeps.
+Tap **Play** to hear the sequence.
 
-1. **Draw** — drag across the grid to place notes; the `Line …` label shows
-   the pitch under your selection. Use the pencil control to switch between
-   drawing and erasing.
-2. **Shape the sound** — tap **Instrument** to browse presets, **C** to pick a
-   key, and **Musical Scale** to pick a scale. Change tempo with **−** / **+**
-   beside the BPM value.
-3. **Play** — tap **Play** to hear the pattern; enable **Loop** to repeat the
-   frame sequence.
-4. **Build a song** — tap **+** next to the frame strip to add a frame (each
-   frame has its own grid, and frames play in sequence). Tap **Save to
-   library** to keep the project, or **Export** to write a WAV or MIDI file.
+### 2. Scroll & Navigate the 32 × 48 Pitch Grid
 
-The sections below describe each control in detail.
+![Scroll vertically through the pitch grid](docs/assets/usage-grid-scroll.gif)
 
-### Make a pattern
+The 32 time steps use square cells. The 48 pitch lines contain 36 core lines in the
+middle plus six higher lines above and six bass lines below. In the default C Pentatonic
+mapping, line 11 is C6. Scroll vertically with the edge scrollbar or a two-finger pan.
 
-1. Open **Library** and select a **Starter project** to explore an example, or begin
-   with the current project.
-2. Draw or drag on the grid to place notes. The grid has 24 time steps and 36 pitch
-   lines; the line indicator reports the pitch under the current selection.
-3. Tap the instrument control to browse instrument families and presets. Tap **C** to
-   choose a key, or **Musical Scale** to choose a scale. These settings determine the
-   pitches represented by the grid lines.
-4. Use the pencil/eraser control to switch between drawing and erasing.
-5. Tap **Clear** to clear the current project.
+### 3. Instrument, Key, & Musical Scale
 
-The initial project uses 120 BPM, key C, and a pentatonic scale. In the default mapping,
-line 5 corresponds to C6. Use **Settings > Info** in the app for the grid and mapping
-summary.
+![Choose an instrument preset, key, and musical scale](docs/assets/usage-instrument-scale.gif)
 
-### Tempo, brush, and volume
+Open **Instrument** to browse 287 GeneralUser GS presets in 17 categories. Use the key
+control and **Musical Scale** to change the pitches represented by the grid.
 
-- The **−** and **+** buttons beside BPM change tempo by 5 BPM, between 40 and 240 BPM.
-- Long-press the BPM value to open the tempo slider (60–200 BPM).
-- Open **Settings** to choose **Free draw** or **Block** brush behavior.
-- Adjust **Volume** in Settings. Volume and brush mode are app-session settings; they
-  are not saved as part of a project.
+### 4. Brush Type, Brush Size, & Eraser
 
-### Frames and playback
+![Change brush type and size, then erase notes](docs/assets/usage-brush-settings.gif)
 
-- Tap **+** beside the frame strip to add a frame.
-- Tap a frame thumbnail to select it. Each frame has its own note grid.
-- Long-press a thumbnail to open frame actions, including adding a frame before/after,
-  copying, pasting, and deleting. Deleting a frame requires confirmation; the final
-  remaining frame cannot be deleted.
-- **Undo** and **Redo** apply to the currently selected frame.
-- Tap **Play** to play frames in order. Tap it again to stop.
-- Turn on **Loop** to repeat the whole frame sequence.
+In **Settings**, choose **Free draw** for a polyline stroke or **Block** for cell-shaped
+marks. **Brush size** selects Small (1 × 1), Medium (2 × 2), or Large (3 × 3); these
+sizes also apply to the **Eraser**.
 
-### Save and export
+### 5. Tempo, Loop, & Playback
 
-- Tap **Save to library** to store the project in the app's private on-device library.
-- Tap **Library**, then **Saved project**, to reopen a saved project.
-- Tap **Export**, choose **Export to WAV** or **Export to MIDI**, then choose a
-  destination in Android's document picker. Exports include all frames in sequence.
+![Adjust tempo, enable Loop, and play the sequence](docs/assets/usage-tempo-loop.gif)
+
+Use **−** and **+** beside BPM to change tempo in 5 BPM steps (40–240 BPM). Press and
+hold the BPM value to open the 60–200 BPM slider. Enable **Loop** to repeat playback
+through the frame sequence. **Settings > Volume** controls the app's playback and
+preview output level.
+
+### 6. Layers per Frame
+
+![Manage instrument layers in a frame](docs/assets/usage-layers.gif)
+
+The `Layer X/Y ▾` pill opens the layer panel. Add or delete layers (deletion requires
+confirmation), choose one instrument per layer, toggle visibility with the eye control,
+reorder layers, or clear the active layer. **Undo** and **Redo** are maintained per layer.
+
+### 7. Frames & Sequence Arrangement
+
+![Add frames, switch thumbnails, and open frame actions](docs/assets/usage-frames.gif)
+
+Tap **+** beside the frame strip to add a frame and tap a thumbnail to switch frames.
+Press and hold a thumbnail for **Add before**, **Add after**, **Copy**, **Paste**, or
+**Delete**. Deleting a frame requires confirmation, and the final remaining frame
+cannot be deleted. Frames play in sequence.
+
+### 8. Import MIDI, Save, & Export
+
+![Screens from importing a MIDI project, saving it to the Library, and opening export options](docs/assets/usage-import-export.gif)
+
+Use **Library > Import MIDI** to import `.mid` or `.midi` as a new project, or choose
+**Import MIDI** in the **Layer** panel to add it as a new layer. Tap **Save to library**
+to store the project on-device. **Export** offers WAV and MIDI output for the sequence.
+This GIF sequences genuine app screenshots rather than a continuous screen recording.
+
+### 9. Additional SoundFonts, Landscape, & Dark Mode
+
+![Import an additional SoundFont, switch instrument sources, and use Dark Mode](docs/assets/usage-soundfont-darkmode.gif)
+
+Import `.sf2` files through **Settings > Import SoundFont** and manage them in
+**Soundfont Configuration**. In **Instrument**, use the switch in the dialog header to
+open **Additional Loaded Instrument**. The app also supports a two-column Landscape
+layout and a saved **Dark mode** preference.
 
 Saved projects and imported SoundFonts are held in private app storage. They are not
 automatically backed up or exported with the APK. Uninstalling the app or clearing its
@@ -294,8 +317,10 @@ storage deletes them.
 ### Bundled SoundFont
 
 The app includes `app/src/main/assets/core.sf2`, identified in the app as GeneralUser GS
-v2.0.3. On startup, the app copies it into its private storage and loads it as the core
-SoundFont. It is the default instrument source and cannot be removed from the app.
+v2.0.3, with 287 presets across 17 categories. On startup, the app copies it into private
+storage and loads it as the core SoundFont. It is the default instrument source and
+cannot be removed from the app. Additional SoundFonts are not loaded into the default
+Instrument list at startup.
 
 The upstream GeneralUser GS project and its usage/redistribution information are at
 [mrbumpy409/GeneralUser-GS](https://github.com/mrbumpy409/GeneralUser-GS). The upstream
@@ -307,30 +332,27 @@ FluidSynth's license text is included at
 [`app/src/main/assets/FluidSynth-LGPL-2.1.txt`](app/src/main/assets/FluidSynth-LGPL-2.1.txt).
 This file covers FluidSynth, not necessarily every other project asset.
 
-### Import another SoundFont
+### Import and select another SoundFont
 
 1. Obtain a valid `.sf2` file that you are allowed to use.
-2. In the app, tap **Settings** (gear) > **Import SoundFont**.
-3. Choose the `.sf2` file in Android's file picker and wait for the load status.
-4. Open **Instrument** and select a preset from the imported SoundFont.
-5. To remove an imported SoundFont, go to **Settings > Soundfont Configuration** and
-   tap its delete control. The bundled GeneralUser GS entry is protected. If you delete
-   the currently selected imported SoundFont, the app switches back to the bundled
-   SoundFont.
+2. In the app, tap **Settings** (gear) > **Import SoundFont**, then choose the file in
+   Android's document picker.
+3. Open **Settings > Soundfont Configuration** to review or remove imported SoundFonts.
+   The bundled GeneralUser GS entry is protected.
+4. Open **Instrument** and use the switch in the dialog header to change to
+   **Additional Loaded Instrument**, then choose a preset from the imported SoundFont.
+5. If you delete the currently selected imported SoundFont, the app returns to the
+   bundled SoundFont.
 
 Imported files are copied into the app's private `files/soundfonts` directory and
 registered in private app data. They are not stored in a public shared folder. Import
 the original file again after reinstalling the app or clearing its data.
 
-The importer is intended for valid SoundFont 2 (`.sf2`) files that FluidSynth can load
-and whose presets can be read by the app. SoundFont 3 (`.sf3`) is not supported by the
-app's preset reader. Large SoundFonts may take time and use substantial memory and
-storage; if a file does not load, check that it is a valid, uncorrupted `.sf2` and try
-removing the failed entry from **Soundfont Configuration** before importing again.
-
-In the current UI, **FluidR3 GM** and **Arachno SoundFont** may appear as sample-library
-names. They are not bundled `.sf2` files in this source tree; import an actual file to
-use a SoundFont other than the bundled GeneralUser GS.
+The importer reads SoundFont `INFO` metadata, classifies presets into instrument
+categories, and assigns deterministic brush colors to non-GeneralUser presets. It
+supports valid SoundFont 2 (`.sf2`) files that FluidSynth can load and whose presets can
+be read by the app. SoundFont 3 (`.sf3`) is not supported by the preset reader. Large
+SoundFonts may take time and use substantial memory and storage.
 
 ## Troubleshooting
 
@@ -345,7 +367,7 @@ use a SoundFont other than the bundled GeneralUser GS.
 
 - Confirm `third_party/fluidsynth` exists and contains its CMake project files.
 - Confirm Android NDK and CMake 3.22.1 are installed in Android Studio's SDK Manager.
-- Use JDK 17 or newer and rerun Gradle sync.
+- Use JDK 21 and rerun Gradle sync. JDK 25 is incompatible with the Kotlin toolchain.
 
 ### ADB does not list the phone
 
@@ -358,7 +380,8 @@ use a SoundFont other than the bundled GeneralUser GS.
 - Confirm the app has finished loading the core SoundFont.
 - Select an instrument from **Instrument** and draw notes before playback.
 - For an imported SoundFont, confirm the file is a valid `.sf2` with readable presets,
-  then import it again if necessary.
+  then import it again if necessary. Imported presets are under **Additional Loaded
+  Instrument**, selected with the switch in the **Instrument** dialog header.
 - Check the device media volume and the app's **Settings > Volume**.
 
 ## Credits and licenses
