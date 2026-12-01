@@ -17,8 +17,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -59,8 +57,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -87,6 +83,8 @@ class MainActivity : ComponentActivity() {
     private var status by mutableStateOf("Loading SoundFont")
     private var volume by mutableFloatStateOf(0.8f)
     private var isPlaying by mutableStateOf(false)
+    private var isPlaybackAudioActive by mutableStateOf(false)
+    private var isOfflineSynthRenderActive by mutableStateOf(false)
     private var loopPlayback by mutableStateOf(false)
     @Volatile private var loopPlaybackEnabled = false
     private var playColumn by mutableIntStateOf(-1)
@@ -175,6 +173,10 @@ class MainActivity : ComponentActivity() {
     external fun loadExtraSoundFont(path: String): Int
     external fun renderTestNote(midi: Int, seconds: Float, output: ShortArray): Int
     external fun renderChord(midiNotes: IntArray, seconds: Float, sfid: Int, bank: Int, program: Int, gain: Float, output: ShortArray): Int
+    external fun previewNoteOn(channel: Int, midi: Int, sfid: Int, bank: Int, program: Int, velocity: Int): Boolean
+    external fun previewNoteOff(channel: Int, midi: Int): Boolean
+    external fun clearPreviewChannels()
+    external fun renderDrawPreviewAudio(frames: Int, output: ShortArray): Int
     external fun resetPlaybackSynth()
     external fun renderSequencerStep(
         noteOffChannels: IntArray,
@@ -189,6 +191,34 @@ class MainActivity : ComponentActivity() {
         output: ShortArray
     ): Int
     external fun stopSynth()
+
+    private val drawPreviewAudio: DrawPreviewAudioController by lazy(LazyThreadSafetyMode.NONE) {
+        DrawPreviewAudioController(
+            synth = object : DrawPreviewSynth {
+                override fun noteOn(
+                    channel: Int,
+                    midi: Int,
+                    soundFontId: Int,
+                    bank: Int,
+                    program: Int,
+                    velocity: Int
+                ): Boolean = previewNoteOn(channel, midi, soundFontId, bank, program, velocity)
+
+                override fun noteOff(channel: Int, midi: Int): Boolean = previewNoteOff(channel, midi)
+                override fun clearChannels() = clearPreviewChannels()
+                override fun renderAudio(frames: Int, output: ShortArray): Int =
+                    renderDrawPreviewAudio(frames, output)
+            },
+            createAudioTrack = ::createAudioTrack,
+            onFailure = ::reportDrawPreviewAudioFailure
+        )
+    }
+
+    private fun reportDrawPreviewAudioFailure(message: String) {
+        runOnUiThread {
+            if (!drawPreviewAudio.isPlaybackBlocked) status = message
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -219,6 +249,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        drawPreviewAudio.close()
         stopPlayback()
         testTrack?.release()
         testTrack = null
@@ -296,15 +327,42 @@ class MainActivity : ComponentActivity() {
         return loadedSoundFonts[option.soundFontId]?.sfid ?: -1
     }
 
+    private fun cancelDrawRowPreview() {
+        drawPreviewAudio.cancel()
+    }
+
+    private fun previewDrawRowNote(hit: GridNoteHit, instrumentId: String) {
+        if (isPlaying || drawPreviewAudio.isPlaybackBlocked) return
+        val midiNote = hit.midiNote ?: return
+        val option = resolveOption(instrumentId) ?: run {
+            status = "Draw preview unavailable: instrument not found"
+            return
+        }
+        val sfid = sfidFor(option)
+        if (option.soundFontId != CORE_SOUNDFONT_ID && sfid < 0) {
+            status = "Draw preview unavailable: SoundFont not loaded"
+            return
+        }
+        val velocity = (volume.coerceIn(0f, 1f) * 127f).toInt().coerceIn(0, 127)
+        if (velocity == 0) return
+
+        drawPreviewAudio.preview(
+            DrawPreviewNote(
+                midi = midiNote,
+                soundFontId = sfid,
+                bank = option.bank,
+                program = option.program,
+                velocity = velocity
+            )
+        )
+    }
+
     private fun instrumentLabel(id: String): String = resolveOption(id)?.name ?: id
 
     @OptIn(ExperimentalFoundationApi::class)
     @Composable
     private fun EditorScreen() {
         val displayedPitch = midiForLine(selectedRow + 1, project.rootMidi, project.scale, project.rows)
-        // Live brush overlay (§3.5): fed by the grid gesture, cleared when the finger lifts.
-        var liveCells by remember { mutableStateOf<Set<Int>>(emptySet()) }
-        var livePath by remember { mutableStateOf<List<Offset>>(emptyList()) }
         var showLayerPanel by remember { mutableStateOf(false) }
         var confirmDeleteLayerIndex by remember { mutableIntStateOf(-1) }
         // Part C: 150 ms linear fade-in for newly committed Free-draw stroke blocks.
@@ -377,8 +435,6 @@ class MainActivity : ComponentActivity() {
                     ) {
                         EditorGridSection(
                             displayedPitch = displayedPitch,
-                            liveCells = liveCells,
-                            livePath = livePath,
                             fadeInCells = fadeInCells,
                             fadeInAlpha = fadeInAlpha,
                             onClearFadeIn = {
@@ -387,7 +443,6 @@ class MainActivity : ComponentActivity() {
                                     fadeInCells = emptySet()
                                 }
                             },
-                            onLiveChange = { cells, path -> liveCells = cells; livePath = path },
                             onCellsPainted = onCellsPaintedAction,
                             onAdvanceFrame = {
                                 fadeInCells = emptySet()
@@ -484,8 +539,6 @@ class MainActivity : ComponentActivity() {
                     Spacer(Modifier.height(sectionGap))
                     EditorGridSection(
                         displayedPitch = displayedPitch,
-                        liveCells = liveCells,
-                        livePath = livePath,
                         fadeInCells = fadeInCells,
                         fadeInAlpha = fadeInAlpha,
                         onClearFadeIn = {
@@ -494,7 +547,6 @@ class MainActivity : ComponentActivity() {
                                 fadeInCells = emptySet()
                             }
                         },
-                        onLiveChange = { cells, path -> liveCells = cells; livePath = path },
                         onCellsPainted = onCellsPaintedAction,
                         onAdvanceFrame = {
                             fadeInCells = emptySet()
@@ -644,7 +696,7 @@ class MainActivity : ComponentActivity() {
                 title = { Text("Editor notes") },
                 text = {
                     Text(
-                        "Grid: 24 steps by 36 pitch lines, all visible at once. Lines 5-36 use the original app's scale/key mapping (line 5 is C6 in C major pentatonic); lines 1-4 rise above it. Single bundled SoundFont: GeneralUser GS v2.0.3 (merged bundle, personal use) loaded as core.sf2 with all its presets available; the 17 core instrument IDs are mapped to the same bank/program slots in GS. Extra user SoundFonts can still be added via the SoundFonts menu (stored privately in app storage)."
+                        "Grid: 32 steps by 48 pitch lines. The legacy 36-line range remains centered inside the 48-line grid. Single bundled SoundFont: GeneralUser GS v2.0.3 (merged bundle, personal use) loaded as core.sf2 with all its presets available; the 17 core instrument IDs are mapped to the same bank/program slots in GS. Extra user SoundFonts can still be added via the SoundFonts menu (stored privately in app storage)."
                     )
                 },
                 confirmButton = { TextButton(onClick = { showHelp = false }) { Text("Close") } }
@@ -924,12 +976,9 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun EditorGridSection(
         displayedPitch: Int?,
-        liveCells: Set<Int>,
-        livePath: List<Offset>,
         fadeInCells: Set<Int>,
         fadeInAlpha: Float,
         onClearFadeIn: () -> Unit,
-        onLiveChange: (Set<Int>, List<Offset>) -> Unit,
         onCellsPainted: (Set<Int>, List<Pair<Float, Float>>) -> Unit,
         onAdvanceFrame: () -> Unit,
         modifier: Modifier = Modifier,
@@ -952,12 +1001,16 @@ class MainActivity : ComponentActivity() {
             ) {
                 Text(
                     if (displayedPitch == null) "Line ${selectedRow + 1}: Unknown" else "Line ${selectedRow + 1}: ${midiNoteName(displayedPitch)}",
+                    modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp),
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         letterSpacing = 0.25.sp,
                         color = palette.textPrimary
-                    )
+                    ),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Box {
                     Box(
@@ -987,6 +1040,7 @@ class MainActivity : ComponentActivity() {
                             activeLayerIndex = activeLayerIdx,
                             steps = project.steps,
                             rows = project.rows,
+                            brushType = brushType,
                             instrumentNameFor = { id -> resolveOption(id)?.name ?: id },
                             strokeColorFor = { stroke -> strokeColorFor(stroke) },
                             onSelectLayer = { idx -> selectLayer(idx) },
@@ -1038,22 +1092,31 @@ class MainActivity : ComponentActivity() {
                 emptyList()
             }
             GridCanvas(
-                project = project,
-                layers = displayedFrameObj.layers,
-                activeLayerIndex = displayedFrameObj.safeActiveLayerIndex,
-                outgoingStrokes = outgoingStrokes,
-                outgoingAlpha = crossfadeOutgoingAlpha,
-                incomingAlpha = crossfadeIncomingAlpha,
-                fadeInCells = fadeInCells,
-                fadeInAlpha = fadeInAlpha,
-                frameIndex = displayedFrame,
-                playheadStep = if (playheadStepPosition >= 0f) playheadStepPosition else playColumn.toFloat(),
-                liveCells = liveCells,
-                livePath = livePath,
-                onStrokeStart = onClearFadeIn,
-                onLiveChange = onLiveChange,
-                onCellsPainted = onCellsPainted,
-                onAdvanceFrame = onAdvanceFrame,
+                state = GridCanvasState(
+                    project = project,
+                    displayedFrame = displayedFrameObj,
+                    isPlaying = isPlaying || isPlaybackAudioActive || isOfflineSynthRenderActive,
+                    outgoingStrokes = outgoingStrokes,
+                    outgoingAlpha = crossfadeOutgoingAlpha,
+                    incomingAlpha = crossfadeIncomingAlpha,
+                    fadeInCells = fadeInCells,
+                    fadeInAlpha = fadeInAlpha,
+                    playheadStep = if (playheadStepPosition >= 0f) playheadStepPosition else playColumn.toFloat(),
+                    instrumentOptions = instrumentOptions,
+                    brushType = brushType,
+                    brushSize = brushSize
+                ),
+                callbacks = GridCanvasCallbacks(
+                    onStrokeStart = onClearFadeIn,
+                    onCellsPainted = onCellsPainted,
+                    onAdvanceFrame = onAdvanceFrame,
+                    onSelectedRowChange = { selectedRow = it },
+                    onDrawRowPreview = { hit ->
+                        previewDrawRowNote(hit, displayedFrameObj.activeLayer.instrument)
+                    },
+                    onCancelDrawPreview = ::cancelDrawRowPreview
+                ),
+                strokeColorFor = ::strokeColorFor,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
@@ -1349,8 +1412,14 @@ class MainActivity : ComponentActivity() {
                     val cellW = size.width / project.steps
                     val cellH = size.height / project.rows
                     strokes.forEach { stroke ->
-                        if (stroke.tool == "TRUE_FREE_DRAW") {
-                            drawFreeDrawStroke(stroke, strokeWidth = 2f)
+                        if (brushType == BrushType.FREE_DRAW) {
+                            drawFreeDrawStroke(
+                                stroke,
+                                strokeWidth = 2f,
+                                strokeColorFor = ::strokeColorFor,
+                                steps = project.steps,
+                                rows = project.rows
+                            )
                         } else {
                             val color = strokeColorFor(stroke)
                             stroke.cells.forEach { cell ->
@@ -1489,253 +1558,6 @@ class MainActivity : ComponentActivity() {
                 maxLines = 1,
                 softWrap = false
             )
-        }
-    }
-
-    @Composable
-    private fun GridCanvas(
-        project: MusicProject,
-        layers: List<ProjectLayer>,
-        activeLayerIndex: Int,
-        outgoingStrokes: List<ProjectStroke>,
-        outgoingAlpha: Float,
-        incomingAlpha: Float,
-        fadeInCells: Set<Int>,
-        fadeInAlpha: Float,
-        frameIndex: Int,
-        playheadStep: Float,
-        liveCells: Set<Int>,
-        livePath: List<Offset>,
-        onStrokeStart: () -> Unit,
-        onLiveChange: (Set<Int>, List<Offset>) -> Unit,
-        onCellsPainted: (Set<Int>, List<Pair<Float, Float>>) -> Unit,
-        onAdvanceFrame: () -> Unit,
-        modifier: Modifier = Modifier
-    ) {
-        val currentOnStrokeStart by rememberUpdatedState(onStrokeStart)
-        val currentOnLiveChange by rememberUpdatedState(onLiveChange)
-        val currentOnCellsPainted by rememberUpdatedState(onCellsPainted)
-        val currentOnAdvanceFrame by rememberUpdatedState(onAdvanceFrame)
-        val outgoingCellColors = remember(outgoingStrokes, instrumentOptions) {
-            if (outgoingStrokes.isEmpty()) emptyMap()
-            else buildMap<Int, Color> {
-                outgoingStrokes.forEach { stroke ->
-                    if (stroke.tool == "TRUE_FREE_DRAW") return@forEach
-                    val color = strokeColorFor(stroke)
-                    stroke.cells.forEach { put(it, color) }
-                }
-            }
-        }
-        val cellColors = remember(layers, activeLayerIndex, instrumentOptions, liveCells) {
-            val colors = mutableMapOf<Int, Color>()
-            layers.forEachIndexed { layerIdx, layer ->
-                if (!layer.visible) return@forEachIndexed
-                val layerAlpha = if (layerIdx == activeLayerIndex) 1f else 0.35f
-                layer.strokes.forEach { stroke ->
-                    if (stroke.tool == "TRUE_FREE_DRAW") return@forEach
-                    val color = strokeColorFor(stroke).let { it.copy(alpha = it.alpha * layerAlpha) }
-                    stroke.cells.forEach { colors[it] = color }
-                }
-            }
-            // Live brush feedback (§3.5): cells picked up so far, in the brush colour.
-            if (liveCells.isNotEmpty() && project.selectedTool == "BRUSH") {
-                val live = strokeColorFor(ProjectStroke(project.selectedInstrument, "BRUSH", emptyList(), emptyList()))
-                liveCells.forEach { cell -> colors[cell] = live }
-            }
-            colors
-        }
-        val palette = LocalAppPalette.current
-        Canvas(
-            modifier = modifier
-                .semantics { contentDescription = "note grid" }
-                .background(palette.gridBackground)
-                .pointerInput(project.selectedTool, project.selectedInstrument, project.steps, project.rows, brushType, brushSize) {
-                    awaitEachGesture {
-                        val tracker = CrossFrameStrokeTracker(project.steps, project.rows)
-                        val path = mutableListOf<Offset>()
-                        val isBrush = project.selectedTool == "BRUSH"
-                        try {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            currentOnStrokeStart()
-                            fun collect(position: Offset) {
-                                if (position.x < 0f || position.y < 0f || position.x >= size.width || position.y >= size.height) return
-                                val normX = (position.x / size.width).coerceIn(0f, 1f)
-                                val normY = (position.y / size.height).coerceIn(0f, 1f)
-                                when (val result = tracker.onPoint(normX, normY, isBrush, brushSize.level)) {
-                                    CrossFrameStrokeTracker.EventResult.Ignored -> return
-                                    is CrossFrameStrokeTracker.EventResult.AdvanceEdge -> {
-                                        // Fix 17 v2 (Opsi B): commit old frame (incl. step 23), advance
-                                        // to next/new frame, and show connection cell (step 0, line L)
-                                        // while keeping gesture alive with relative ratchet xRef.
-                                        path.clear()
-                                        currentOnCellsPainted(result.committedCells, result.committedPoints)
-                                        currentOnAdvanceFrame()
-                                        if (!isBrush) {
-                                            currentOnLiveChange(emptySet(), emptyList())
-                                        } else {
-                                            when (brushType) {
-                                                BrushType.FREE_DRAW -> {
-                                                    val connY = ((result.connectionLine + 0.5f) / project.rows.toFloat()) * size.height
-                                                    path.add(Offset(0f, connY.coerceIn(0f, size.height - 1f)))
-                                                    currentOnLiveChange(emptySet(), path.toList())
-                                                }
-                                                BrushType.BLOCK -> {
-                                                    currentOnLiveChange(tracker.cellsForLive.toSet(), emptyList())
-                                                }
-                                            }
-                                        }
-                                    }
-                                    is CrossFrameStrokeTracker.EventResult.Draw -> {
-                                        if (isBrush) {
-                                            when (brushType) {
-                                                BrushType.FREE_DRAW -> {
-                                                    val liveX = if (tracker.relativeMode) {
-                                                        ((normX - tracker.xRef).coerceIn(0f, 1f) * size.width)
-                                                    } else {
-                                                        position.x
-                                                    }
-                                                    path.add(Offset(
-                                                        liveX.coerceIn(0f, size.width - 1f),
-                                                        position.y.coerceIn(0f, size.height - 1f)
-                                                    ))
-                                                    currentOnLiveChange(emptySet(), path.toList())
-                                                }
-                                                BrushType.BLOCK -> {
-                                                    currentOnLiveChange(tracker.cellsForLive.toSet(), emptyList())
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            collect(down.position)
-                            down.consume()
-                            do {
-                                val event = awaitPointerEvent()
-                                event.changes.forEach { change ->
-                                    if (change.pressed) collect(change.position)
-                                    change.consume()
-                                }
-                            } while (event.changes.any { it.pressed })
-                            // Finger lifted: commit any cells painted on the active frame.
-                            if (tracker.paintedCells.isNotEmpty()) {
-                                currentOnCellsPainted(tracker.paintedCells.toSet(), tracker.points.toList())
-                            }
-                        } finally {
-                            currentOnLiveChange(emptySet(), emptyList())
-                        }
-                    }
-                }
-        ) {
-            val cellWidth: Float = size.width / project.steps.toFloat()
-            val cellHeight: Float = size.height / project.rows.toFloat()
-            if (playheadStep >= 0f && playheadStep < project.steps.toFloat()) {
-                val playX = playheadXForStep(playheadStep, size.width, project.steps)
-                drawRect(Color(0x183A9D7A), topLeft = Offset(playX, 0f), size = Size(cellWidth, size.height))
-            }
-            if (outgoingAlpha > 0f && outgoingCellColors.isNotEmpty()) {
-                outgoingCellColors.forEach { (cell, color) ->
-                    val row = cell / project.steps
-                    val step = cell % project.steps
-                    if (row in 0 until project.rows && step in 0 until project.steps) {
-                        drawRect(
-                            color.copy(alpha = color.alpha * outgoingAlpha),
-                            topLeft = Offset(step.toFloat() * cellWidth + 1f, row.toFloat() * cellHeight + 1f),
-                            size = Size((cellWidth - 2f).coerceAtLeast(1f), (cellHeight - 2f).coerceAtLeast(1f))
-                        )
-                    }
-                }
-            }
-            cellColors.forEach { (cell, color) ->
-                val row = cell / project.steps
-                val step = cell % project.steps
-                if (row in 0 until project.rows && step in 0 until project.steps) {
-                    val cellAlpha = if (cell in fadeInCells) incomingAlpha * fadeInAlpha else incomingAlpha
-                    drawRect(
-                        color.copy(alpha = color.alpha * cellAlpha),
-                        topLeft = Offset(step.toFloat() * cellWidth + 1f, row.toFloat() * cellHeight + 1f),
-                        size = Size((cellWidth - 2f).coerceAtLeast(1f), (cellHeight - 2f).coerceAtLeast(1f))
-                    )
-                }
-            }
-            val liveStrokeWidth = when (brushSize) {
-                BrushSize.SMALL -> 3f
-                BrushSize.MEDIUM -> 6f
-                BrushSize.LARGE -> 10f
-            }
-            if (outgoingAlpha > 0f) {
-                outgoingStrokes.forEach { stroke ->
-                    if (stroke.tool == "TRUE_FREE_DRAW") drawFreeDrawStroke(stroke, liveStrokeWidth, outgoingAlpha)
-                }
-            }
-            layers.forEachIndexed { layerIdx, layer ->
-                if (!layer.visible) return@forEachIndexed
-                val layerAlpha = if (layerIdx == activeLayerIndex) 1f else 0.35f
-                layer.strokes.forEach { stroke ->
-                    if (stroke.tool == "TRUE_FREE_DRAW") drawFreeDrawStroke(stroke, liveStrokeWidth, incomingAlpha * layerAlpha)
-                }
-            }
-            drawGridLines(palette, accentBeats = true, steps = project.steps, rows = project.rows)
-            if (livePath.size == 1) {
-                drawCircle(palette.liveStroke, radius = liveStrokeWidth * 0.75f, center = livePath[0])
-            } else if (livePath.size > 1) {
-                for (i in 0 until livePath.lastIndex) {
-                    drawLine(palette.liveStroke, livePath[i], livePath[i + 1], strokeWidth = liveStrokeWidth, cap = StrokeCap.Round)
-                }
-            }
-        }
-    }
-
-    private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFreeDrawStroke(
-        stroke: ProjectStroke,
-        strokeWidth: Float,
-        alpha: Float = 1f
-    ) {
-        val pts = stroke.points
-        if (pts.isEmpty()) return
-        val color = strokeColorFor(stroke).let { it.copy(alpha = it.alpha * alpha) }
-        if (pts.size == 1) {
-            drawCircle(
-                color,
-                radius = strokeWidth * 0.75f,
-                center = Offset(pts[0].first * size.width, pts[0].second * size.height)
-            )
-            return
-        }
-        for (i in 0 until pts.lastIndex) {
-            drawLine(
-                color = color,
-                start = Offset(pts[i].first * size.width, pts[i].second * size.height),
-                end = Offset(pts[i + 1].first * size.width, pts[i + 1].second * size.height),
-                strokeWidth = strokeWidth,
-                cap = StrokeCap.Round
-            )
-        }
-    }
-
-    private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawGridLines(
-        palette: AppThemePalette,
-        accentBeats: Boolean,
-        steps: Int,
-        rows: Int
-    ) {
-        val safeSteps = steps.coerceAtLeast(1)
-        val verticalSpacing = size.width / safeSteps.toFloat()
-        for (line in 0..safeSteps) {
-            val x = line * verticalSpacing
-            val strong = accentBeats && line % 4 == 0
-            drawLine(
-                if (strong) palette.gridBeatLine else palette.gridLine,
-                Offset(x, 0f),
-                Offset(x, size.height),
-                strokeWidth = if (strong) 0.7f else 0.45f
-            )
-        }
-        val safeRows = rows.coerceAtLeast(1)
-        val horizontalSpacing = size.height / safeRows.toFloat()
-        for (line in 0..safeRows) {
-            val y = line * horizontalSpacing
-            drawLine(palette.gridLine, Offset(0f, y), Offset(size.width, y), strokeWidth = 0.617f)
         }
     }
 
@@ -2089,6 +1911,11 @@ class MainActivity : ComponentActivity() {
      * that frame immediately (§3.2.4).
      */
     private fun startPlayback(fromFrame: Int = project.selectedFrame) {
+        if (isOfflineSynthRenderActive) {
+            status = "WAV export is still rendering"
+            return
+        }
+        cancelDrawRowPreview()
         stopPlayback()
         if (playbackThread?.isAlive == true) { status = "Playback is still stopping"; return }
         val snapshot = project
@@ -2106,6 +1933,8 @@ class MainActivity : ComponentActivity() {
             .build()
         track.setVolume(volume)
         playbackTrack = track
+        drawPreviewAudio.setPlaybackBlocked(true)
+        isPlaybackAudioActive = true
         isPlaying = true
         playbackJumpFrame = -1
         var frameIndex = fromFrame.coerceIn(0, snapshot.frames.lastIndex)
@@ -2182,6 +2011,8 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread {
                     if (playbackTrack === track) {
                         playbackTrack = null
+                        drawPreviewAudio.setPlaybackBlocked(isOfflineSynthRenderActive)
+                        isPlaybackAudioActive = false
                         isPlaying = false
                         playColumn = -1
                         playStepIndex = -1
@@ -2320,6 +2151,9 @@ class MainActivity : ComponentActivity() {
     private fun exportWav() {
         stopPlayback()
         if (playbackThread?.isAlive == true) { status = "Playback is still stopping"; return }
+        cancelDrawRowPreview()
+        isOfflineSynthRenderActive = true
+        drawPreviewAudio.setPlaybackBlocked(true)
         val snapshot = project
         val exportVolume = volume
         status = "Rendering WAV"
@@ -2353,6 +2187,10 @@ class MainActivity : ComponentActivity() {
                 return@thread
             } finally {
                 resetPlaybackSynth()
+                runOnUiThread {
+                    isOfflineSynthRenderActive = false
+                    drawPreviewAudio.setPlaybackBlocked(isPlaying || isPlaybackAudioActive)
+                }
             }
             val wav = WavExporter.export(pcm, sampleRate)
             runOnUiThread {

@@ -51,6 +51,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -428,12 +429,20 @@ internal fun SoundFontDialog(
     val modalBg = if (palette.isDark) palette.surface else palette.background
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier.padding(horizontal = 12.dp).widthIn(max = 400.dp).fillMaxWidth().height(408.dp),
+            modifier = Modifier
+                .padding(horizontal = 12.dp)
+                .widthIn(max = 400.dp)
+                .fillMaxWidth()
+                .heightIn(min = 408.dp, max = 650.dp),
             shape = RoundedCornerShape(20.dp),
             color = modalBg,
             shadowElevation = 6.dp
         ) {
-            Box(modifier = Modifier.fillMaxSize().padding(24.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 16.dp)
+            ) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -455,7 +464,7 @@ internal fun SoundFontDialog(
                     Text("Temporary sample library", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
                     Spacer(Modifier.height(16.dp))
                     Column(
-                        modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items.forEach { item ->
@@ -477,7 +486,7 @@ internal fun SoundFontDialog(
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(item.displayName, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(".sf2 · Sample", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
+                                    Text(".sf2", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.textSecondary)
                                 }
                                 if (!item.isCore) {
                                     Box(
@@ -493,6 +502,7 @@ internal fun SoundFontDialog(
                             }
                         }
                     }
+                    Spacer(Modifier.height(12.dp))
                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                         Button(
                             onClick = onDismiss,
@@ -958,6 +968,7 @@ internal fun LayerPanelPopup(
     activeLayerIndex: Int,
     steps: Int,
     rows: Int,
+    brushType: BrushType,
     instrumentNameFor: (String) -> String,
     strokeColorFor: (ProjectStroke) -> Color,
     onSelectLayer: (Int) -> Unit,
@@ -1041,15 +1052,36 @@ internal fun LayerPanelPopup(
                                 val cellH = size.height / rows.coerceAtLeast(1)
                                 layer.strokes.forEach { stroke ->
                                     val color = strokeColorFor(stroke)
-                                    stroke.cells.forEach { cell ->
-                                        val line = cell / steps.coerceAtLeast(1)
-                                        val step = cell % steps.coerceAtLeast(1)
-                                        if (line in 0 until rows && step in 0 until steps) {
-                                            drawRect(
+                                    if (brushType == BrushType.FREE_DRAW) {
+                                        val points = strokeRenderPoints(stroke, steps, rows)
+                                        if (points.size == 1) {
+                                            drawCircle(
                                                 color = color,
-                                                topLeft = Offset(step * cellW, line * cellH),
-                                                size = Size(cellW.coerceAtLeast(1f), cellH.coerceAtLeast(1f))
+                                                radius = 1.5f,
+                                                center = Offset(points[0].first * size.width, points[0].second * size.height)
                                             )
+                                        } else {
+                                            points.zipWithNext().forEach { (start, end) ->
+                                                drawLine(
+                                                    color = color,
+                                                    start = Offset(start.first * size.width, start.second * size.height),
+                                                    end = Offset(end.first * size.width, end.second * size.height),
+                                                    strokeWidth = 1.5f,
+                                                    cap = StrokeCap.Round
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        stroke.cells.forEach { cell ->
+                                            val line = cell / steps.coerceAtLeast(1)
+                                            val step = cell % steps.coerceAtLeast(1)
+                                            if (line in 0 until rows && step in 0 until steps) {
+                                                drawRect(
+                                                    color = color,
+                                                    topLeft = Offset(step * cellW, line * cellH),
+                                                    size = Size(cellW.coerceAtLeast(1f), cellH.coerceAtLeast(1f))
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1071,10 +1103,16 @@ internal fun LayerPanelPopup(
                                     .semantics { contentDescription = if (layer.visible) "Hide ${layer.name}" else "Show ${layer.name}" },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    if (layer.visible) "\uD83D\uDC41" else "\u2298",
-                                    fontSize = 14.sp,
-                                    color = if (layer.visible) palette.primaryText else palette.textSecondary
+                                Image(
+                                    painter = painterResource(
+                                        if (layer.visible) R.drawable.eyes_open_layer
+                                        else R.drawable.eyes_close_layer
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                    colorFilter = ColorFilter.tint(
+                                        if (layer.visible) palette.primaryText else palette.textSecondary
+                                    )
                                 )
                             }
                             val canDelete = layers.size > 1
