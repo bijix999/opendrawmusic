@@ -220,6 +220,35 @@ data class ProjectLayer(
     fun deepCopy(): ProjectLayer = copy(
         strokes = strokes.map { it.copy(points = it.points.toList(), cells = it.cells.toList()) }
     )
+
+    fun cloneForPaste(targetName: String = name): ProjectLayer = deepCopy().copy(
+        id = UUID.randomUUID().toString(),
+        name = targetName
+    )
+}
+
+sealed class ClipboardPayload {
+    data class Frame(val frame: ProjectFrame) : ClipboardPayload()
+    data class Layer(val layer: ProjectLayer) : ClipboardPayload()
+}
+
+fun pasteLayerAsNewFrame(project: MusicProject, layer: ProjectLayer, insertIndex: Int): MusicProject {
+    val cloned = layer.cloneForPaste("Layer 1")
+    val newFrame = ProjectFrame(layers = listOf(cloned), activeLayerIndex = 0)
+    return project.insertFrameAt(insertIndex, newFrame).copy(
+        selectedInstrument = cloned.instrument,
+        updatedAt = System.currentTimeMillis()
+    )
+}
+
+fun pasteLayerIntoFrame(project: MusicProject, layer: ProjectLayer, targetFrameIndex: Int): MusicProject {
+    if (targetFrameIndex !in project.frames.indices) return project
+    val existingLayers = project.frames[targetFrameIndex].layers
+    val cloned = layer.cloneForPaste("Layer ${existingLayers.size + 1}")
+    val nextLayers = existingLayers + cloned
+    return project.withFrameLayers(targetFrameIndex, nextLayers, nextLayers.lastIndex).copy(
+        updatedAt = System.currentTimeMillis()
+    )
 }
 
 /**

@@ -113,7 +113,8 @@ class MainActivity : ComponentActivity() {
     /** Frame strip long-press menu: index of the thumbnail whose menu is open, -1 = none. */
     private var stripMenuFrame by mutableIntStateOf(-1)
     /** Frame strip clipboard for Copy / Paste (Fix 16B: holds one copied frame in memory). */
-    private var copiedFrame by mutableStateOf<ProjectFrame?>(null)
+    private var clipboardPayload by mutableStateOf<ClipboardPayload?>(null)
+    private var pendingLayerPasteTarget by mutableStateOf<Pair<Int, Int>?>(null)
     /** Frame strip delete confirmation dialog: index awaiting confirm, -1 = none. */
     private var confirmDeleteFrame by mutableIntStateOf(-1)
     /** Export format popup (Figma "Export" frame: "Choose a format"). */
@@ -591,7 +592,7 @@ class MainActivity : ComponentActivity() {
                 val density = LocalDensity.current
                 val rootWidthPx = with(density) { maxWidth.toPx() }
                 val rootHeightPx = with(density) { maxHeight.toPx() }
-                val cardWidthPx = with(density) { 280.dp.toPx() }
+                val cardWidthPx = with(density) { 304.dp.toPx() }
                 val marginPx = with(density) { 8.dp.toPx() }
                 val gapPx = with(density) { 4.dp.toPx() }
                 val minCardHeightPx = with(density) { 220.dp.toPx() }
@@ -631,9 +632,12 @@ class MainActivity : ComponentActivity() {
                         strokeColorFor = { stroke -> strokeColorFor(stroke) },
                         onSelectLayer = { idx -> selectLayer(idx) },
                         onToggleVisible = { idx -> toggleLayerVisibility(idx) },
+                        onCopyLayer = { idx -> copyLayer(idx) },
                         onRequestDelete = { confirmDeleteLayerIndex = it },
                         onReorderLayer = { from, to -> reorderLayer(from, to) },
                         onAddLayer = { addLayer() },
+                        onPasteLayer = { pasteCopiedLayerIntoActiveFrame() },
+                        hasCopiedLayer = clipboardPayload is ClipboardPayload.Layer,
                         onImportMidiAsLayer = {
                             showLayerPanel = false
                             importMidiAsLayerLauncher.launch(arrayOf("audio/midi", "audio/x-midi", "application/x-midi", "*/*"))
@@ -1336,7 +1340,7 @@ class MainActivity : ComponentActivity() {
                         strokes = project.frames[index].strokes,
                         highlighted = index == highlight,
                         canDelete = canDelete,
-                        hasCopiedFrame = copiedFrame != null,
+                        hasCopiedFrame = clipboardPayload != null,
                         menuExpanded = stripMenuFrame == index,
                         onMenuExpand = { stripMenuFrame = index },
                         onMenuDismiss = { stripMenuFrame = -1 },
@@ -1355,11 +1359,11 @@ class MainActivity : ComponentActivity() {
                         },
                         onPasteBefore = {
                             stripMenuFrame = -1
-                            pasteFrame(index)
+                            handleFrameBarPaste(targetFrameIndex = index, insertIndex = index)
                         },
                         onPasteAfter = {
                             stripMenuFrame = -1
-                            pasteFrame(index + 1)
+                            handleFrameBarPaste(targetFrameIndex = index, insertIndex = index + 1)
                         },
                         onDeleteClick = {
                             stripMenuFrame = -1
@@ -1401,6 +1405,38 @@ class MainActivity : ComponentActivity() {
                 contentAlignment = Alignment.Center
             ) {
                 Image(painterResource(R.drawable.ic_play), null, Modifier.size(iconSize))
+            }
+        }
+        pendingLayerPasteTarget?.let { (targetFrameIdx, insertIdx) ->
+            val layerClip = (clipboardPayload as? ClipboardPayload.Layer)?.layer
+            if (layerClip != null) {
+                AlertDialog(
+                    onDismissRequest = { pendingLayerPasteTarget = null },
+                    title = { Text("Paste copied layer") },
+                    text = { Text("Choose how to paste \"${layerClip.name}\":") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            pendingLayerPasteTarget = null
+                            frameHistory.ensureSize(project.frames.size)
+                            val pos = insertIdx.coerceIn(0, project.frames.size)
+                            frameHistory.insertFrame(pos)
+                            project = pasteLayerAsNewFrame(project, layerClip, pos)
+                            selectedRow = selectedRow.coerceIn(0, project.rows - 1)
+                            status = "Pasted layer as new frame ${pos + 1}"
+                        }) { Text("Paste as New Frame") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            pendingLayerPasteTarget = null
+                            frameHistory.ensureSize(project.frames.size)
+                            project = pasteLayerIntoFrame(project, layerClip, targetFrameIdx)
+                            selectedRow = selectedRow.coerceIn(0, project.rows - 1)
+                            status = "Pasted as layer in frame ${targetFrameIdx + 1}"
+                        }) { Text("Paste as Layer") }
+                    }
+                )
+            } else {
+                pendingLayerPasteTarget = null
             }
         }
         if (confirmDeleteFrame in project.frames.indices) {
@@ -1871,14 +1907,37 @@ class MainActivity : ComponentActivity() {
     /** Fix 16B: copies all grid cells of [index] into the in-memory clipboard. */
     private fun copyFrame(index: Int) {
         if (index !in project.frames.indices) return
-        copiedFrame = project.frames[index].deepCopy()
+        clipboardPayload = ClipboardPayload.Frame(project.frames[index].deepCopy())
         status = "Frame copied"
         Toast.makeText(this, "Frame copied", Toast.LENGTH_SHORT).show()
     }
 
+    private fun copyLayer(layerIndex: Int) {
+        val layer = project.selectedFrameObj.layers.getOrNull(layerIndex) ?: return
+        clipboardPayload = ClipboardPayload.Layer(layer.deepCopy())
+        status = "Layer copied"
+        Toast.makeText(this, "Layer copied", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun pasteCopiedLayerIntoActiveFrame() {
+        val clip = clipboardPayload as? ClipboardPayload.Layer ?: return
+        frameHistory.ensureSize(project.frames.size)
+        project = pasteLayerIntoFrame(project, clip.layer, project.selectedFrame)
+        selectedRow = selectedRow.coerceIn(0, project.rows - 1)
+        status = "Layer pasted"
+    }
+
+    private fun handleFrameBarPaste(targetFrameIndex: Int, insertIndex: Int) {
+        when (val clip = clipboardPayload) {
+            is ClipboardPayload.Frame -> pasteFrame(insertIndex)
+            is ClipboardPayload.Layer -> pendingLayerPasteTarget = targetFrameIndex to insertIndex
+            null -> Unit
+        }
+    }
+
     /** Fix 16B: pastes the copied frame at [insertIndex] (before or after) and selects it. */
     private fun pasteFrame(insertIndex: Int) {
-        val clip = copiedFrame ?: return
+        val clip = (clipboardPayload as? ClipboardPayload.Frame)?.frame ?: return
         frameHistory.ensureSize(project.frames.size)
         val pos = insertIndex.coerceIn(0, project.frames.size)
         frameHistory.insertFrame(pos)

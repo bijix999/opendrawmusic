@@ -1094,14 +1094,18 @@ internal fun LayerPanelPopup(
     strokeColorFor: (ProjectStroke) -> Color,
     onSelectLayer: (Int) -> Unit,
     onToggleVisible: (Int) -> Unit,
+    onCopyLayer: (Int) -> Unit = {},
     onRequestDelete: (Int) -> Unit,
     onReorderLayer: (Int, Int) -> Unit,
     onAddLayer: () -> Unit,
+    onPasteLayer: () -> Unit = {},
+    hasCopiedLayer: Boolean = false,
     onImportMidiAsLayer: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAppPalette.current
+    var copiedHighlightIndex by remember { mutableIntStateOf(-1) }
     val safeActive = activeLayerIndex.coerceIn(0, (layers.size - 1).coerceAtLeast(0))
     val activeLayer = layers.getOrNull(safeActive)
     val anyVisible = layers.any { it.visible }
@@ -1112,7 +1116,7 @@ internal fun LayerPanelPopup(
     }
     Surface(
         modifier = modifier
-            .width(280.dp)
+            .width(304.dp)
             .heightIn(max = 360.dp)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -1159,7 +1163,7 @@ internal fun LayerPanelPopup(
                                 .clickable { onSelectLayer(index) }
                                 .padding(horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Canvas(
                                 modifier = Modifier
@@ -1235,6 +1239,30 @@ internal fun LayerPanelPopup(
                                     )
                                 )
                             }
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (copiedHighlightIndex == index) palette.primary.copy(alpha = 0.18f)
+                                        else Color.Transparent
+                                    )
+                                    .clickable {
+                                        copiedHighlightIndex = index
+                                        onCopyLayer(index)
+                                    }
+                                    .semantics { contentDescription = "Copy ${layer.name}" },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    painter = painterResource(R.drawable.ic_copy),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    colorFilter = ColorFilter.tint(
+                                        if (copiedHighlightIndex == index) palette.primary else palette.textPrimary
+                                    )
+                                )
+                            }
                             val canDelete = layers.size > 1
                             Box(
                                 modifier = Modifier
@@ -1300,6 +1328,17 @@ internal fun LayerPanelPopup(
                         colors = ButtonDefaults.buttonColors(containerColor = palette.secondaryContainer, contentColor = palette.onSecondaryContainer),
                         contentPadding = PaddingValues(0.dp)
                     ) { Text("\u2212", fontSize = 18.sp, fontWeight = FontWeight.Medium) }
+                    if (hasCopiedLayer) {
+                        Button(
+                            onClick = onPasteLayer,
+                            modifier = Modifier.height(36.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.secondaryContainer, contentColor = palette.onSecondaryContainer),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                        ) {
+                            Text("Paste", maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
                     Button(
                         onClick = onImportMidiAsLayer,
                         modifier = Modifier.weight(1f).height(36.dp),
