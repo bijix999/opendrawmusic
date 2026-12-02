@@ -99,20 +99,12 @@ class MainActivity : ComponentActivity() {
     private val selectedRow: Int get() = sessionState.selectedRow
     private var status by mutableStateOf("Loading SoundFont")
     private var volume by mutableFloatStateOf(0.8f)
-    private var isPlaying by mutableStateOf(false)
-    private var isPlaybackAudioActive by mutableStateOf(false)
-    private var isOfflineSynthRenderActive by mutableStateOf(false)
+    private var audioState by mutableStateOf(AudioEngineState())
+    private val isPlaying: Boolean get() = audioState.isPlaying
+    private val playbackFrame: Int get() = audioState.playbackFrame
+    private val playColumn: Int get() = audioState.playColumn
     private var loopPlayback by mutableStateOf(false)
-    @Volatile private var loopPlaybackEnabled = false
-    private var playColumn by mutableIntStateOf(-1)
-    @Volatile private var playStepIndex = -1
-    @Volatile private var playStepStartNs = 0L
-    @Volatile private var playStepDurationNs = 125_000_000L
     private var playheadStepPosition by mutableFloatStateOf(-1f)
-    /** Frame currently being played back; -1 when playback is stopped (strip highlight). */
-    private var playbackFrame by mutableIntStateOf(-1)
-    /** Set while playing to jump the sequencer to a frame immediately (§3.2.4). */
-    @Volatile private var playbackJumpFrame = -1
     private var picker by mutableStateOf<String?>(null)
     /** Frame strip long-press menu: index of the thumbnail whose menu is open, -1 = none. */
     private var stripMenuFrame by mutableIntStateOf(-1)
@@ -123,7 +115,6 @@ class MainActivity : ComponentActivity() {
     private var exportPopup by mutableStateOf(false)
     /** Tempo slider popup opened by long-pressing the BPM number in the tempo pill. */
     private var showTempoPopup by mutableStateOf(false)
-    @Volatile private var livePlaybackBpm = 120
     private var showLibrary by mutableStateOf(false)
     private var showHelp by mutableStateOf(false)
     private var showSoundFonts by mutableStateOf(false)
@@ -139,10 +130,6 @@ class MainActivity : ComponentActivity() {
     private var brushSize by mutableStateOf(BrushSize.SMALL)
     private var darkMode by mutableStateOf(false)
     private var libraryProjects by mutableStateOf(emptyList<MusicProject>())
-    private var testTrack: AudioTrack? = null
-    private var playbackTrack: AudioTrack? = null
-    @Volatile private var playbackGeneration = 0
-    private var playbackThread: Thread? = null
     private var pendingExport: ByteArray? = null
 
     private val loadedSoundFonts = linkedMapOf<String, LoadedSoundFont>()
@@ -200,32 +187,85 @@ class MainActivity : ComponentActivity() {
     ): Int
     external fun stopSynth()
 
-    private val drawPreviewAudio: DrawPreviewAudioController by lazy(LazyThreadSafetyMode.NONE) {
-        DrawPreviewAudioController(
-            synth = object : DrawPreviewSynth {
-                override fun noteOn(
+    private val audioEngine: AudioEngine by lazy(LazyThreadSafetyMode.NONE) {
+        AudioEngine(
+            synth = object : SynthPort {
+                override fun resetPlaybackSynth() = this@MainActivity.resetPlaybackSynth()
+                override fun renderSequencerStep(
+                    noteOffChannels: IntArray,
+                    noteOffMidis: IntArray,
+                    noteOnChannels: IntArray,
+                    noteOnMidis: IntArray,
+                    noteOnSfids: IntArray,
+                    noteOnBanks: IntArray,
+                    noteOnPrograms: IntArray,
+                    frames: Int,
+                    gain: Float,
+                    output: ShortArray
+                ): Int = this@MainActivity.renderSequencerStep(
+                    noteOffChannels,
+                    noteOffMidis,
+                    noteOnChannels,
+                    noteOnMidis,
+                    noteOnSfids,
+                    noteOnBanks,
+                    noteOnPrograms,
+                    frames,
+                    gain,
+                    output
+                )
+
+                override fun renderChord(
+                    midiNotes: IntArray,
+                    seconds: Float,
+                    sfid: Int,
+                    bank: Int,
+                    program: Int,
+                    gain: Float,
+                    output: ShortArray
+                ): Int = this@MainActivity.renderChord(midiNotes, seconds, sfid, bank, program, gain, output)
+
+                override fun previewNoteOn(
                     channel: Int,
                     midi: Int,
                     soundFontId: Int,
                     bank: Int,
                     program: Int,
                     velocity: Int
-                ): Boolean = previewNoteOn(channel, midi, soundFontId, bank, program, velocity)
+                ): Boolean = this@MainActivity.previewNoteOn(channel, midi, soundFontId, bank, program, velocity)
 
-                override fun noteOff(channel: Int, midi: Int): Boolean = previewNoteOff(channel, midi)
-                override fun clearChannels() = clearPreviewChannels()
-                override fun renderAudio(frames: Int, output: ShortArray): Int =
-                    renderDrawPreviewAudio(frames, output)
+                override fun previewNoteOff(channel: Int, midi: Int): Boolean =
+                    this@MainActivity.previewNoteOff(channel, midi)
+
+                override fun clearPreviewChannels() = this@MainActivity.clearPreviewChannels()
+
+                override fun renderDrawPreviewAudio(frames: Int, output: ShortArray): Int =
+                    this@MainActivity.renderDrawPreviewAudio(frames, output)
             },
-            createAudioTrack = ::createAudioTrack,
-            onFailure = ::reportDrawPreviewAudioFailure
+            audioOutput = AndroidAudioOutputPort(::createAudioTrack),
+            resolveInstrument = { id ->
+                resolveOption(id)?.let { option ->
+                    ResolvedAudioInstrument(
+                        sfid = sfidFor(option),
+                        bank = option.bank,
+                        program = option.program
+                    )
+                }
+            },
+            dispatchUi = { block -> runOnUiThread { block() } },
+            onWavReady = { wav, suggestedName ->
+                pendingExport = wav
+                createExport.launch(suggestedName)
+            },
+            onStatusChanged = { status = it },
+            onStateChanged = { next ->
+                audioState = next
+                if (!next.isPlaying && next.playColumn < 0) {
+                    playheadStepPosition = -1f
+                }
+            },
+            createPreviewAudioTrack = ::createAudioTrack
         )
-    }
-
-    private fun reportDrawPreviewAudioFailure(message: String) {
-        runOnUiThread {
-            if (!drawPreviewAudio.isPlaybackBlocked) status = message
-        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -258,10 +298,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        drawPreviewAudio.close()
-        stopPlayback()
-        testTrack?.release()
-        testTrack = null
+        audioEngine.close()
         stopSynth()
         super.onDestroy()
     }
@@ -337,33 +374,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun cancelDrawRowPreview() {
-        drawPreviewAudio.cancel()
+        audioEngine.cancelDrawRowPreview()
     }
 
     private fun previewDrawRowNote(hit: GridNoteHit, instrumentId: String) {
-        if (isPlaying || drawPreviewAudio.isPlaybackBlocked) return
-        val midiNote = hit.midiNote ?: return
-        val option = resolveOption(instrumentId) ?: run {
-            status = "Draw preview unavailable: instrument not found"
-            return
-        }
-        val sfid = sfidFor(option)
-        if (option.soundFontId != CORE_SOUNDFONT_ID && sfid < 0) {
-            status = "Draw preview unavailable: SoundFont not loaded"
-            return
-        }
-        val velocity = (volume.coerceIn(0f, 1f) * 127f).toInt().coerceIn(0, 127)
-        if (velocity == 0) return
-
-        drawPreviewAudio.preview(
-            DrawPreviewNote(
-                midi = midiNote,
-                soundFontId = sfid,
-                bank = option.bank,
-                program = option.program,
-                velocity = velocity
-            )
-        )
+        audioEngine.previewDrawRowNote(hit, instrumentId)
     }
 
     private fun instrumentLabel(id: String): String = resolveOption(id)?.name ?: id
@@ -400,10 +415,11 @@ class MainActivity : ComponentActivity() {
             }
             while (isPlaying) {
                 withFrameNanos { nowNs ->
-                    val idx = playStepIndex
-                    val durNs = playStepDurationNs
+                    val current = audioState
+                    val idx = current.playStepIndex
+                    val durNs = current.playStepDurationNs
                     if (idx in 0 until project.steps && durNs > 0L) {
-                        val elapsedMs = ((nowNs - playStepStartNs).coerceAtLeast(0L)) / 1_000_000.0
+                        val elapsedMs = ((nowNs - current.playStepStartNs).coerceAtLeast(0L)) / 1_000_000.0
                         val durMs = durNs / 1_000_000.0
                         playheadStepPosition = continuousPlayheadStep(idx, elapsedMs, durMs, project.steps)
                     }
@@ -503,7 +519,7 @@ class MainActivity : ComponentActivity() {
                             loopPlayback = loopPlayback,
                             onToggleLoop = {
                                 loopPlayback = !loopPlayback
-                                loopPlaybackEnabled = loopPlayback
+                                audioEngine.setLoop(loopPlayback)
                             },
                             onOpenPicker = { picker = it }
                         )
@@ -546,7 +562,7 @@ class MainActivity : ComponentActivity() {
                         loopPlayback = loopPlayback,
                         onToggleLoop = {
                             loopPlayback = !loopPlayback
-                            loopPlaybackEnabled = loopPlayback
+                            audioEngine.setLoop(loopPlayback)
                         },
                         onOpenPicker = { picker = it }
                     )
@@ -671,8 +687,7 @@ class MainActivity : ComponentActivity() {
                 onBrushSizeChange = { brushSize = it },
                 onVolumeChange = { v ->
                     volume = v
-                    testTrack?.setVolume(v)
-                    playbackTrack?.setVolume(v)
+                    audioEngine.setVolume(v)
                 },
                 onDarkModeChange = { enabled ->
                     darkMode = enabled
@@ -1150,7 +1165,7 @@ class MainActivity : ComponentActivity() {
                 state = GridCanvasState(
                     project = project,
                     displayedFrame = displayedFrameObj,
-                    isPlaying = isPlaying || isPlaybackAudioActive || isOfflineSynthRenderActive,
+                    isPlaying = audioState.isPlaying || audioState.isPlaybackAudioActive || audioState.isOfflineSynthRenderActive,
                     outgoingStrokes = outgoingStrokes,
                     outgoingAlpha = crossfadeOutgoingAlpha,
                     incomingAlpha = crossfadeIncomingAlpha,
@@ -1758,8 +1773,8 @@ class MainActivity : ComponentActivity() {
         }
         effects.forEach { effect ->
             when (effect) {
-                is SessionEffect.SyncPlaybackBpm -> livePlaybackBpm = effect.bpm
-                is SessionEffect.JumpPlaybackFrame -> playbackJumpFrame = effect.frameIndex
+                is SessionEffect.SyncPlaybackBpm -> audioEngine.setBpm(effect.bpm)
+                is SessionEffect.JumpPlaybackFrame -> audioEngine.jumpToFrame(effect.frameIndex)
                 is SessionEffect.RestartPlayback -> startPlayback(fromFrame = effect.fromFrame)
                 is SessionEffect.ToastNotice -> Toast.makeText(this, effect.message, Toast.LENGTH_SHORT).show()
             }
@@ -1874,294 +1889,19 @@ class MainActivity : ComponentActivity() {
      * that frame immediately (§3.2.4).
      */
     private fun startPlayback(fromFrame: Int = project.selectedFrame) {
-        if (isOfflineSynthRenderActive) {
-            status = "WAV export is still rendering"
-            return
-        }
-        cancelDrawRowPreview()
-        stopPlayback()
-        if (playbackThread?.isAlive == true) { status = "Playback is still stopping"; return }
-        val snapshot = project
-        livePlaybackBpm = snapshot.bpm
-        loopPlaybackEnabled = loopPlayback
-        val generation = ++playbackGeneration
-        val sampleRate = 44100
-        val minBuffer = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
-        val initialFramesPerStep = framesPerStepForBpm(sampleRate, snapshot.bpm)
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-            .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(sampleRate).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
-            .setBufferSizeInBytes(maxOf(minBuffer, initialFramesPerStep * 8))
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
-        track.setVolume(volume)
-        playbackTrack = track
-        drawPreviewAudio.setPlaybackBlocked(true)
-        isPlaybackAudioActive = true
-        isPlaying = true
-        playbackJumpFrame = -1
-        var frameIndex = fromFrame.coerceIn(0, snapshot.frames.lastIndex)
-        playbackFrame = frameIndex
-        status = "Playing frame ${frameIndex + 1}/${snapshot.frames.size} at ${snapshot.bpm} BPM"
-        track.play()
-        playbackThread = thread(name = "opendrawmusic-sequencer") {
-            var failure: String? = null
-            resetPlaybackSynth()
-            val channelMap = linkedMapOf<String, Int>()
-            var heldNotes = emptySet<SequencerNoteKey>()
-            try {
-                var step = 0
-                while (playbackGeneration == generation) {
-                    val jump = playbackJumpFrame
-                    if (jump >= 0) {
-                        playbackJumpFrame = -1
-                        frameIndex = jump.coerceIn(0, snapshot.frames.lastIndex)
-                        step = 0
-                        val activeBpm = livePlaybackBpm
-                        runOnUiThread {
-                            if (playbackGeneration == generation) {
-                                playbackFrame = frameIndex
-                                status = "Playing frame ${frameIndex + 1}/${snapshot.frames.size} at $activeBpm BPM"
-                            }
-                        }
-                    }
-                    if (step >= snapshot.steps) {
-                        step = 0
-                        frameIndex++
-                        if (frameIndex >= snapshot.frames.size) {
-                            // Loop applies to the WHOLE sequence (§3.2.3).
-                            if (loopPlaybackEnabled) frameIndex = 0 else break
-                        }
-                        val shownFrame = frameIndex
-                        val activeBpm = livePlaybackBpm
-                        runOnUiThread {
-                            if (playbackGeneration == generation) {
-                                playbackFrame = shownFrame
-                                status = "Playing frame ${shownFrame + 1}/${snapshot.frames.size} at $activeBpm BPM"
-                            }
-                        }
-                    }
-                    val stepFrames = framesPerStepForBpm(sampleRate, livePlaybackBpm)
-                    val (pcm, nextHeld) = renderSeamlessStep(
-                        snapshot = snapshot,
-                        strokes = snapshot.frames[frameIndex].strokes,
-                        step = step,
-                        frames = stepFrames,
-                        currentlyHeld = heldNotes,
-                        channelMap = channelMap
-                    )
-                    heldNotes = nextHeld
-                    var written = 0
-                    while (written < pcm.size && playbackGeneration == generation) {
-                        val count = track.write(pcm, written, pcm.size - written)
-                        if (count <= 0) { failure = "Audio output failed ($count)"; break }
-                        written += count
-                    }
-                    if (failure != null) break
-                    val shownStep = step
-                    playStepIndex = shownStep
-                    playStepStartNs = System.nanoTime()
-                    playStepDurationNs = stepFrames.toLong() * 1_000_000_000L / sampleRate.toLong()
-                    runOnUiThread { if (playbackGeneration == generation) playColumn = shownStep }
-                    step++
-                }
-            } catch (error: IllegalStateException) {
-                failure = "Playback failed: ${error.message ?: "synthesizer error"}"
-            } finally {
-                resetPlaybackSynth()
-                track.stop()
-                track.release()
-                runOnUiThread {
-                    if (playbackTrack === track) {
-                        playbackTrack = null
-                        drawPreviewAudio.setPlaybackBlocked(isOfflineSynthRenderActive)
-                        isPlaybackAudioActive = false
-                        isPlaying = false
-                        playColumn = -1
-                        playStepIndex = -1
-                        playheadStepPosition = -1f
-                        playbackFrame = -1
-                        status = failure ?: "Playback stopped"
-                    }
-                }
-            }
-        }
+        audioEngine.startPlayback(project, fromFrame, loopPlayback)
     }
 
     private fun stopPlayback() {
-        if (isPlaying) {
-            playbackGeneration++
-            isPlaying = false
-            status = "Stopping playback"
-        }
-        val activeThread = playbackThread
-        if (activeThread != null && activeThread !== Thread.currentThread() && activeThread.isAlive) {
-            activeThread.join(1000)
-        }
-        if (activeThread?.isAlive != true) {
-            playbackThread = null
-            playColumn = -1
-            playStepIndex = -1
-            playheadStepPosition = -1f
-            playbackFrame = -1
-        }
-    }
-
-    private fun channelForInstrument(instrumentId: String, channelMap: MutableMap<String, Int>): Int {
-        return channelMap.getOrPut(instrumentId) { channelMap.size % 16 }
-    }
-
-    private fun renderSeamlessStep(
-        snapshot: MusicProject,
-        strokes: List<ProjectStroke>,
-        step: Int,
-        frames: Int,
-        currentlyHeld: Set<SequencerNoteKey>,
-        channelMap: MutableMap<String, Int>,
-        gain: Float = 1f
-    ): Pair<ShortArray, Set<SequencerNoteKey>> {
-        val activeNow = SequencerScheduler.activeNotesAtStep(snapshot, strokes, step)
-        val diff = SequencerScheduler.diffStep(currentlyHeld, activeNow)
-
-        val offCh = IntArray(diff.noteOffs.size)
-        val offMidi = IntArray(diff.noteOffs.size)
-        diff.noteOffs.forEachIndexed { idx, key ->
-            offCh[idx] = channelForInstrument(key.instrumentId, channelMap)
-            offMidi[idx] = key.midi
-        }
-
-        val onChList = mutableListOf<Int>()
-        val onMidiList = mutableListOf<Int>()
-        val onSfidList = mutableListOf<Int>()
-        val onBankList = mutableListOf<Int>()
-        val onProgList = mutableListOf<Int>()
-        diff.noteOns.forEach { key ->
-            val option = resolveOption(key.instrumentId) ?: return@forEach
-            onChList.add(channelForInstrument(key.instrumentId, channelMap))
-            onMidiList.add(key.midi)
-            onSfidList.add(sfidFor(option))
-            onBankList.add(option.bank)
-            onProgList.add(option.program)
-        }
-
-        val output = ShortArray(frames * 2)
-        val count = renderSequencerStep(
-            noteOffChannels = offCh,
-            noteOffMidis = offMidi,
-            noteOnChannels = onChList.toIntArray(),
-            noteOnMidis = onMidiList.toIntArray(),
-            noteOnSfids = onSfidList.toIntArray(),
-            noteOnBanks = onBankList.toIntArray(),
-            noteOnPrograms = onProgList.toIntArray(),
-            frames = frames,
-            gain = gain,
-            output = output
-        )
-        if (count <= 0) throw IllegalStateException("renderSequencerStep failed")
-        return output to diff.nextHeld
-    }
-
-    private fun renderStep(snapshot: MusicProject, strokes: List<ProjectStroke>, step: Int, frames: Int, sampleRate: Int, gain: Float = 1f): ShortArray {
-        val output = ShortArray(frames * 2)
-        val notesByInstrument = linkedMapOf<InstrumentOption, MutableList<Int>>()
-        strokes.forEach { stroke ->
-            val option = resolveOption(stroke.instrument) ?: return@forEach
-            stroke.cells.forEach { cell ->
-                if (cell % snapshot.steps == step) {
-                    val lineIndex = cell / snapshot.steps
-                    val note = midiForLine(lineIndex + 1, snapshot.rootMidi, snapshot.scale, snapshot.rows)
-                    if (note != null) notesByInstrument.getOrPut(option) { mutableListOf() }.add(note)
-                }
-            }
-        }
-        val seconds = frames.toFloat() / sampleRate.toFloat()
-        notesByInstrument.forEach { (option, notes) ->
-            val rendered = ShortArray(frames * 2)
-            val sfid = sfidFor(option)
-            val count = renderChord(notes.distinct().toIntArray(), seconds, sfid, option.bank, option.program, gain, rendered)
-            if (count <= 0) throw IllegalStateException("render failed for ${option.name}")
-            for (i in 0 until minOf(count, output.size)) {
-                output[i] = (output[i].toInt() + rendered[i].toInt()).coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-            }
-        }
-        return output
+        audioEngine.stopPlayback()
     }
 
     private fun playTestNote() {
-        stopPlayback()
-        if (playbackThread?.isAlive == true) { status = "Playback is still stopping"; return }
-        val option = resolveOption(project.selectedInstrument) ?: resolveOption("SF_SOFT_KEY")
-        status = "Rendering test note"
-        thread(name = "opendrawmusic-test-note") {
-            val samples = ShortArray(44100 * 2)
-            val sfid = option?.let { sfidFor(it) } ?: -1
-            val bank = option?.bank ?: 0
-            val program = option?.program ?: 4
-            val count = renderChord(intArrayOf(60), 1.0f, sfid, bank, program, 1.0f, samples)
-            if (count <= 0) { runOnUiThread { status = "Error: test note render failed" }; return@thread }
-            val track = createAudioTrack(count * 2)
-            track.setVolume(volume)
-            testTrack = track
-            track.play()
-            val written = track.write(samples, 0, count)
-            track.stop()
-            track.release()
-            testTrack = null
-            runOnUiThread { status = if (written == count) "Test note complete" else "Test note audio write failed ($written)" }
-        }
+        audioEngine.playTestNote(project.selectedInstrument)
     }
 
     private fun exportWav() {
-        stopPlayback()
-        if (playbackThread?.isAlive == true) { status = "Playback is still stopping"; return }
-        cancelDrawRowPreview()
-        isOfflineSynthRenderActive = true
-        drawPreviewAudio.setPlaybackBlocked(true)
-        val snapshot = project
-        val exportVolume = volume
-        status = "Rendering WAV"
-        thread(name = "opendrawmusic-wav-export") {
-            val sampleRate = 44100
-            val framesPerStep = framesPerStepForBpm(sampleRate, snapshot.bpm)
-            // Full-song export (§3.2.5): every frame in order, single pass, Loop ignored.
-            val totalSteps = snapshot.steps * snapshot.frames.size
-            val pcm = ShortArray(framesPerStep * totalSteps * 2)
-            try {
-                resetPlaybackSynth()
-                val channelMap = linkedMapOf<String, Int>()
-                var heldNotes = emptySet<SequencerNoteKey>()
-                snapshot.frames.forEachIndexed { frameIndex, frame ->
-                    for (step in 0 until snapshot.steps) {
-                        val (rendered, nextHeld) = renderSeamlessStep(
-                            snapshot = snapshot,
-                            strokes = frame.strokes,
-                            step = step,
-                            frames = framesPerStep,
-                            currentlyHeld = heldNotes,
-                            channelMap = channelMap,
-                            gain = exportVolume
-                        )
-                        heldNotes = nextHeld
-                        rendered.copyInto(pcm, (frameIndex * snapshot.steps + step) * framesPerStep * 2)
-                    }
-                }
-            } catch (error: IllegalStateException) {
-                runOnUiThread { status = "WAV export failed: ${error.message ?: "synthesizer error"}" }
-                return@thread
-            } finally {
-                resetPlaybackSynth()
-                runOnUiThread {
-                    isOfflineSynthRenderActive = false
-                    drawPreviewAudio.setPlaybackBlocked(isPlaying || isPlaybackAudioActive)
-                }
-            }
-            val wav = WavExporter.export(pcm, sampleRate)
-            runOnUiThread {
-                pendingExport = wav
-                status = "Choose a location for the WAV file ($totalSteps steps, ${snapshot.frames.size} frames)"
-                createExport.launch("${snapshot.title.sanitizedFileName()}.wav")
-            }
-        }
+        audioEngine.exportWav(project)
     }
 
     private fun exportMidi() {
