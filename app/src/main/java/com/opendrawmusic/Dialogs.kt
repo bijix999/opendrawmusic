@@ -202,7 +202,7 @@ internal fun InstrumentPickerDialog(
                             Image(
                                 painter = painterResource(R.drawable.ic_chevron_back),
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(20.dp),
                                 colorFilter = ColorFilter.tint(palette.textPrimary, BlendMode.SrcIn)
                             )
                         }
@@ -289,7 +289,7 @@ internal fun InstrumentPickerDialog(
                             Image(
                                 painter = painterResource(R.drawable.ic_chevron_back),
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(20.dp),
                                 colorFilter = ColorFilter.tint(palette.textPrimary, BlendMode.SrcIn)
                             )
                         }
@@ -439,9 +439,9 @@ internal fun PickerDialog(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Image(
-                                    painter = painterResource(R.drawable.ic_close),
+                                    painter = painterResource(R.drawable.ic_dropdown_close),
                                     contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(20.dp),
                                     colorFilter = ColorFilter.tint(palette.textPrimary, BlendMode.SrcIn)
                                 )
                             }
@@ -513,9 +513,9 @@ internal fun PickerDialog(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Image(
-                                    painter = painterResource(R.drawable.ic_close),
+                                    painter = painterResource(R.drawable.ic_dropdown_close),
                                     contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(20.dp),
                                     colorFilter = ColorFilter.tint(palette.textPrimary, BlendMode.SrcIn)
                                 )
                             }
