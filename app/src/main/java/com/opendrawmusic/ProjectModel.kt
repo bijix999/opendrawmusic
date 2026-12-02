@@ -45,7 +45,16 @@ enum class BrushType(val label: String, val toolId: String) {
     BLOCK("Block", "BRUSH")
 }
 
-fun isLandscapeLayout(widthDp: Float, heightDp: Float): Boolean = widthDp > heightDp
+fun isLandscapeLayout(widthDp: Float, heightDp: Float): Boolean = widthDp >= 600f || widthDp > heightDp
+
+fun responsiveSideRailWidthDp(widthDp: Float): Float = (widthDp * 0.34f).coerceIn(248f, 320f)
+
+fun responsiveSectionGapDp(widthDp: Float, heightDp: Float): Float =
+    ((heightDp / 840f) * 16f).coerceIn(6f, if (widthDp < 340f) 10f else 18f)
+
+fun fontScaleClampedSp(baseSp: Float, fontScale: Float, minSp: Float = 11f): Float =
+    if (fontScale <= 1.05f) baseSp
+    else (baseSp / (1f + (fontScale - 1f) * 0.65f)).coerceAtLeast(minSp)
 
 fun estimatedLandscapeGridHeightDp(
     windowHeightDp: Float,

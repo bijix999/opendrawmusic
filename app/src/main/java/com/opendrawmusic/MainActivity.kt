@@ -9,6 +9,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -67,6 +68,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -234,6 +236,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // Run 7 §3.7: load the original app's verified colour/icon data (read-only copy
         // in assets/) plus the labelled PROPOSALs before any UI is composed.
@@ -424,9 +427,12 @@ class MainActivity : ComponentActivity() {
             modifier = Modifier
                 .fillMaxSize()
                 .background(palette.background)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
                 .onGloballyPositioned { rootOriginInWindow = it.positionInRoot() }
         ) {
-            val compactWidth = maxWidth < 320.dp
+            val rootMaxWidth = maxWidth
+            val rootMaxHeight = maxHeight
+            val compactWidth = rootMaxWidth < 320.dp
             val horizontalPadding = if (compactWidth) 10.dp else 12.5.dp
             val contentWidth = (maxWidth - horizontalPadding * 2).coerceAtLeast(240.dp)
             val s = (contentWidth / 422.dp).coerceIn(0.70f, 1.05f)
@@ -479,7 +485,7 @@ class MainActivity : ComponentActivity() {
                     }
                     Column(
                         modifier = Modifier
-                            .width(268.dp)
+                            .width(responsiveSideRailWidthDp(rootMaxWidth.value).dp)
                             .fillMaxHeight()
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -519,7 +525,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             } else {
-                val sectionGap = if (compactWidth) 8.dp else (21f * s).dp
+                val sectionGap = responsiveSectionGapDp(maxWidth.value, maxHeight.value).dp
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -785,9 +791,11 @@ class MainActivity : ComponentActivity() {
         onClick: () -> Unit
     ) {
         val palette = LocalAppPalette.current
+        val fontScale = LocalDensity.current.fontScale
+        val scaledFontSize = fontScaleClampedSp(fontSize.value, fontScale, minSp = 10.5f).sp
         Button(
             onClick = onClick,
-            modifier = modifier.height(36.dp),
+            modifier = modifier.height(40.dp),
             shape = RoundedCornerShape(18.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = palette.primary,
@@ -800,7 +808,7 @@ class MainActivity : ComponentActivity() {
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelMedium.copy(fontSize = fontSize),
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = scaledFontSize),
                 fontWeight = FontWeight.Medium
             )
         }
@@ -1222,7 +1230,16 @@ class MainActivity : ComponentActivity() {
                 modifier = mod.height(h),
                 shape = RoundedCornerShape(14.dp),
                 contentPadding = PaddingValues(horizontal = if (compact) 6.dp else (8f * s).dp)
-            ) { Text("Save to library", maxLines = 1, softWrap = false, style = style, color = Color.White) }
+            ) {
+                Text(
+                    "Save to library",
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    style = style,
+                    color = Color.White
+                )
+            }
         }
         val libraryButton: @Composable (Modifier, Dp, TextStyle) -> Unit = { mod, h, style ->
             Button(
@@ -1231,7 +1248,16 @@ class MainActivity : ComponentActivity() {
                 modifier = mod.height(h),
                 shape = RoundedCornerShape(14.dp),
                 contentPadding = PaddingValues(horizontal = if (compact) 6.dp else (8f * s).dp)
-            ) { Text("Library", maxLines = 1, softWrap = false, style = style, color = Color.White) }
+            ) {
+                Text(
+                    "Library",
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    style = style,
+                    color = Color.White
+                )
+            }
         }
         val settingsButton: @Composable (Modifier, Dp) -> Unit = { mod, h ->
             Button(
@@ -1284,8 +1310,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
         } else {
+            val fontScale = LocalDensity.current.fontScale
             val labelStyle = MaterialTheme.typography.labelLarge.copy(
-                fontSize = (18f * s).coerceAtLeast(13f).sp,
+                fontSize = fontScaleClampedSp((18f * s).coerceAtLeast(13f), fontScale, minSp = 11f).sp,
                 fontWeight = FontWeight.Medium
             )
             Row(
@@ -1555,13 +1582,18 @@ class MainActivity : ComponentActivity() {
                     properties = PopupProperties(focusable = true)
                 ) {
                     Surface(
+                        modifier = Modifier.widthIn(
+                            max = (LocalConfiguration.current.screenWidthDp - 16).coerceAtLeast(220).dp
+                        ),
                         shape = RoundedCornerShape(14.dp),
                         color = if (palette.isDark) palette.surface else palette.background,
                         border = androidx.compose.foundation.BorderStroke(1.dp, palette.border),
                         shadowElevation = 6.dp
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {

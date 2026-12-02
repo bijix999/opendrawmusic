@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -395,11 +396,14 @@ internal fun PickerDialog(
                 .pointerInput(Unit) { detectTapGestures { onDismiss() } },
             contentAlignment = Alignment.Center
         ) {
+            val config = LocalConfiguration.current
+            val maxDialogH = (config.screenHeightDp - 48).coerceAtLeast(240).dp
             if (title == "Key") {
                 Surface(
                     modifier = Modifier
+                        .widthIn(max = (config.screenWidthDp - 24).coerceAtLeast(180).dp)
                         .width(180.dp)
-                        .height(412.dp)
+                        .heightIn(max = minOf(412.dp, maxDialogH))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
@@ -410,7 +414,12 @@ internal fun PickerDialog(
                 ) {
                     val keyPairs = listOf("C" to "C#", "D" to "D#", "E" to "F#", "F" to "G#", "G" to "A#", "A" to "B")
                     val pairValues = musicalKeys
-                    Column(modifier = Modifier.fillMaxSize().padding(10.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(10.dp)
+                ) {
                         Row(
                             modifier = Modifier.fillMaxWidth().height(40.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -465,8 +474,9 @@ internal fun PickerDialog(
             } else {
                 Surface(
                     modifier = Modifier
+                        .widthIn(max = (config.screenWidthDp - 24).coerceAtLeast(200).dp)
                         .width(232.dp)
-                        .height(396.dp)
+                        .heightIn(max = minOf(396.dp, maxDialogH))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
@@ -1114,10 +1124,12 @@ internal fun LayerPanelPopup(
     } else {
         "Active: ${activeLayer.name} · ${instrumentNameFor(activeLayer.instrument)}"
     }
+    val config = LocalConfiguration.current
     Surface(
         modifier = modifier
+            .widthIn(max = (config.screenWidthDp - 16).coerceAtLeast(240).dp)
             .width(304.dp)
-            .heightIn(max = 360.dp)
+            .heightIn(max = minOf(360.dp, (config.screenHeightDp * 0.58f).coerceAtLeast(200f).dp))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null

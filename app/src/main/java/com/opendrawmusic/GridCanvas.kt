@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -171,6 +172,10 @@ internal fun GridCanvas(
 
     Box(
         modifier = modifier
+            .onSizeChanged { newSize ->
+                viewportWidthPx = newSize.width.toFloat()
+                viewportHeightPx = newSize.height.toFloat()
+            }
             .onGloballyPositioned { coordinates ->
                 viewportWidthPx = coordinates.size.width.toFloat()
                 viewportHeightPx = coordinates.size.height.toFloat()
