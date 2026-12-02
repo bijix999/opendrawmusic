@@ -8,7 +8,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -132,6 +134,9 @@ internal fun PurpleSlider(
     }
 }
 
+internal fun stepBackInstrumentPicker(activeCategory: String?): Pair<String?, Boolean> =
+    if (activeCategory != null) null to false else null to true
+
 @Composable
 internal fun InstrumentPickerDialog(
     coreOptions: List<InstrumentOption>,
@@ -145,7 +150,19 @@ internal fun InstrumentPickerDialog(
     var showAdditional by remember { mutableStateOf(false) }
     val activeOptions = if (showAdditional) additionalOptions else coreOptions
     val grouped = remember(activeOptions) { activeOptions.groupBy { it.group } }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    val handleBack: () -> Unit = {
+        val (nextCategory, shouldDismiss) = stepBackInstrumentPicker(activeCategory)
+        activeCategory = nextCategory
+        if (shouldDismiss) onDismiss()
+    }
+    Dialog(
+        onDismissRequest = handleBack,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true
+        )
+    ) {
         Surface(
             modifier = Modifier
                 .padding(horizontal = 12.dp, vertical = 24.dp)
@@ -168,16 +185,31 @@ internal fun InstrumentPickerDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(36.dp)
-                            .padding(horizontal = 5.dp),
+                            .height(48.dp)
+                            .padding(end = 5.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .semantics { contentDescription = "Back" }
+                                .clickable(onClick = handleBack),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(
+                                painter = painterResource(R.drawable.ic_chevron_back),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                colorFilter = ColorFilter.tint(palette.textPrimary, BlendMode.SrcIn)
+                            )
+                        }
                         Text(
                             text = if (showAdditional) "Additional Loaded Instrument" else "Instrument",
                             style = TextStyle(
                                 fontWeight = FontWeight.Bold,
-                                fontSize = if (showAdditional) 17.sp else 22.sp,
+                                fontSize = if (showAdditional) 16.sp else 20.sp,
                                 color = palette.textPrimary
                             ),
                             maxLines = 1,
@@ -240,17 +272,33 @@ internal fun InstrumentPickerDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(36.dp)
+                            .height(48.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable { activeCategory = null }
-                            .padding(horizontal = 5.dp)
+                            .clickable(onClick = handleBack)
+                            .padding(end = 5.dp)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .semantics { contentDescription = "Back" }
+                                .clickable(onClick = handleBack),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(
+                                painter = painterResource(R.drawable.ic_chevron_back),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                colorFilter = ColorFilter.tint(palette.textPrimary, BlendMode.SrcIn)
+                            )
+                        }
                         Text(
-                            "‹ $currentCategory",
+                            currentCategory,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
-                            style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 20.sp, color = palette.textPrimary)
+                            style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 20.sp, color = palette.textPrimary),
+                            modifier = Modifier.weight(1f)
                         )
                     }
                     grouped[currentCategory].orEmpty().forEach { option ->
@@ -333,83 +381,153 @@ internal fun PickerDialog(
 ) {
     val palette = LocalAppPalette.current
     val modalBg = if (palette.isDark) palette.surface else palette.background
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        if (title == "Key") {
-            Surface(
-                modifier = Modifier.width(180.dp).height(408.dp),
-                shape = RoundedCornerShape(16.dp),
-                color = modalBg,
-                shadowElevation = 2.dp
-            ) {
-                val keyPairs = listOf("C" to "C#", "D" to "D#", "E" to "F#", "F" to "G#", "G" to "A#", "A" to "B")
-                val pairValues = musicalKeys
-                Column(modifier = Modifier.fillMaxSize().padding(10.dp)) {
-                    Text(
-                        "Key",
-                        style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 22.sp, color = palette.textPrimary),
-                        modifier = Modifier.height(38.dp)
-                    )
-                    keyPairs.forEach { (left, right) ->
-                        Row(modifier = Modifier.height(58.dp)) {
-                            listOf(left, right).forEach { label ->
-                                val midi = pairValues.firstOrNull { it.first == label }?.second
-                                val selectedKey = midi != null && midi.toString() == selected
-                                Box(
-                                    modifier = Modifier
-                                        .size(80.dp, 58.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(if (selectedKey) palette.selectedItemBg else Color.Transparent)
-                                        .clickable { if (midi != null) onSelect(midi.toString()) },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        label,
-                                        fontSize = 22.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = if (palette.isDark) palette.textPrimary else Color(0xFF29403B)
-                                    )
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) { detectTapGestures { onDismiss() } },
+            contentAlignment = Alignment.Center
+        ) {
+            if (title == "Key") {
+                Surface(
+                    modifier = Modifier
+                        .width(180.dp)
+                        .height(412.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {},
+                    shape = RoundedCornerShape(16.dp),
+                    color = modalBg,
+                    shadowElevation = 2.dp
+                ) {
+                    val keyPairs = listOf("C" to "C#", "D" to "D#", "E" to "F#", "F" to "G#", "G" to "A#", "A" to "B")
+                    val pairValues = musicalKeys
+                    Column(modifier = Modifier.fillMaxSize().padding(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().height(40.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Key",
+                                style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 22.sp, color = palette.textPrimary),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .semantics { contentDescription = "Close" }
+                                    .clickable(onClick = onDismiss),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    painter = painterResource(R.drawable.ic_close),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    colorFilter = ColorFilter.tint(palette.textPrimary, BlendMode.SrcIn)
+                                )
+                            }
+                        }
+                        keyPairs.forEach { (left, right) ->
+                            Row(modifier = Modifier.height(58.dp)) {
+                                listOf(left, right).forEach { label ->
+                                    val midi = pairValues.firstOrNull { it.first == label }?.second
+                                    val selectedKey = midi != null && midi.toString() == selected
+                                    Box(
+                                        modifier = Modifier
+                                            .size(80.dp, 58.dp)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(if (selectedKey) palette.selectedItemBg else Color.Transparent)
+                                            .clickable { if (midi != null) onSelect(midi.toString()) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            label,
+                                            fontSize = 22.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (palette.isDark) palette.textPrimary else Color(0xFF29403B)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-        } else {
-            Surface(
-                modifier = Modifier.width(232.dp).height(396.dp),
-                shape = RoundedCornerShape(12.dp),
-                color = modalBg,
-                border = BorderStroke(1.dp, palette.border),
-                shadowElevation = 4.dp
-            ) {
-                Column(
+            } else {
+                Surface(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = 12.dp)
+                        .width(232.dp)
+                        .height(396.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {},
+                    shape = RoundedCornerShape(12.dp),
+                    color = modalBg,
+                    border = BorderStroke(1.dp, palette.border),
+                    shadowElevation = 4.dp
                 ) {
-                    Text(
-                        title,
-                        style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 22.sp, color = palette.textPrimary),
-                        modifier = Modifier.height(36.dp).padding(horizontal = 4.dp)
-                    )
-                    options.forEach { (label, value) ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(36.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (value == selected) palette.selectedItemBg else Color.Transparent)
-                                .clickable { onSelect(value) }
-                                .padding(horizontal = 12.dp),
-                            contentAlignment = Alignment.CenterStart
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 8.dp, vertical = 12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().height(40.dp).padding(start = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                label,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = if (palette.isDark) palette.textPrimary else Color(0xFF332B42)
+                                title,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 20.sp, color = palette.textPrimary),
+                                modifier = Modifier.weight(1f)
                             )
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .semantics { contentDescription = "Close" }
+                                    .clickable(onClick = onDismiss),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    painter = painterResource(R.drawable.ic_close),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    colorFilter = ColorFilter.tint(palette.textPrimary, BlendMode.SrcIn)
+                                )
+                            }
+                        }
+                        options.forEach { (label, value) ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (value == selected) palette.selectedItemBg else Color.Transparent)
+                                    .clickable { onSelect(value) }
+                                    .padding(horizontal = 12.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Text(
+                                    label,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (palette.isDark) palette.textPrimary else Color(0xFF332B42)
+                                )
+                            }
                         }
                     }
                 }
