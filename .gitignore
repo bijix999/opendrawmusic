@@ -16,3 +16,5 @@ captures/
 .DS_Store
 Thumbs.db
 Plan and Report
+docs/
+.agents/

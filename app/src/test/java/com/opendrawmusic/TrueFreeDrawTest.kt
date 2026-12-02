@@ -72,4 +72,19 @@ class TrueFreeDrawTest {
         assertEquals("Block", BrushType.BLOCK.label)
         assertEquals("BRUSH", BrushType.BLOCK.toolId)
     }
+
+    @Test
+    fun `legacy strokes without points synthesize cell-center points`() {
+        val legacyStroke = ProjectStroke(
+            instrument = "SF_BASS",
+            tool = "BRUSH",
+            points = emptyList(),
+            cells = listOf(12, 44)
+        )
+
+        val synthesized = strokeRenderPoints(legacyStroke, 32, 48)
+        assertEquals(2, synthesized.size)
+        assertEquals(12.5f / 32f, synthesized[0].first, 0.001f)
+        assertEquals((12 / 32).toFloat() / 48f + 0.5f / 48f, synthesized[0].second, 0.001f)
+    }
 }
