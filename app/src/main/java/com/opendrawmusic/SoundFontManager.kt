@@ -409,6 +409,25 @@ object InstrumentCatalog {
     fun customId(soundFontId: String, bank: Int, program: Int): String = "sf:$soundFontId:$bank:$program"
 
     fun isCustomId(id: String): Boolean = id.startsWith("sf:")
+
+    data class ParsedCustomId(val soundFontId: String, val bank: Int, val program: Int)
+
+    fun parseCustomId(id: String): ParsedCustomId? {
+        if (!isCustomId(id)) return null
+        val parts = id.split(":")
+        if (parts.size < 4) return null
+        val bank = parts[parts.size - 2].toIntOrNull() ?: return null
+        val program = parts.last().toIntOrNull() ?: return null
+        val sfId = parts.drop(1).dropLast(2).joinToString(":")
+        return ParsedCustomId(sfId, bank, program)
+    }
+
+    fun resolveBankProgram(id: String, extraOptions: List<InstrumentOption> = emptyList()): Pair<Int, Int>? {
+        instruments.firstOrNull { it.id == id }?.let { return 0 to it.program }
+        extraOptions.firstOrNull { it.id == id }?.let { return it.bank to it.program }
+        parseCustomId(id)?.let { return it.bank to it.program }
+        return null
+    }
 }
 
 private val presetKeywordRules: List<Pair<String, List<String>>> = listOf(
@@ -458,16 +477,228 @@ fun classifyAdditionalPreset(
 fun resolveInstrument(id: String, extraOptions: List<InstrumentOption>): InstrumentOption? {
     InstrumentCatalog.coreOptions().firstOrNull { it.id == id }?.let { return it }
     extraOptions.firstOrNull { it.id == id }?.let { return it }
-    if (InstrumentCatalog.isCustomId(id)) {
-        val parts = id.split(":")
-        if (parts.size >= 4) {
-            val bank = parts[parts.size - 2].toIntOrNull()
-            val program = parts.last().toIntOrNull()
-            val sfId = parts.drop(1).dropLast(2).joinToString(":")
-            if (bank != null && program != null) {
-                return InstrumentOption(id, "Preset $bank/$program", "Custom", sfId, bank, program)
-            }
-        }
+    InstrumentCatalog.parseCustomId(id)?.let { parsed ->
+        return InstrumentOption(id, "Preset ${parsed.bank}/${parsed.program}", "Custom", parsed.soundFontId, parsed.bank, parsed.program)
     }
     return null
+}
+
+interface SoundFontStoragePort {
+    fun coreSoundFontFile(): File
+    fun loadEntries(): MutableList<SoundFontEntry>
+    fun saveEntries(entries: List<SoundFontEntry>)
+    fun fileFor(entry: SoundFontEntry): File
+    fun hiddenSampleNames(): Set<String>
+    fun hideSampleName(name: String)
+    fun addUserSoundFont(sourceName: String, bytes: ByteArray): SoundFontEntry
+    fun removeEntry(entryId: String): SoundFontEntry?
+}
+
+class AndroidSoundFontStoragePort(private val context: Context) : SoundFontStoragePort {
+    override fun coreSoundFontFile(): File = File(context.filesDir, "core.sf2")
+    override fun loadEntries(): MutableList<SoundFontEntry> = SoundFontRegistry.loadEntries(context)
+    override fun saveEntries(entries: List<SoundFontEntry>) = SoundFontRegistry.saveEntries(context, entries)
+    override fun fileFor(entry: SoundFontEntry): File = SoundFontRegistry.fileFor(context, entry)
+    override fun hiddenSampleNames(): Set<String> = SoundFontRegistry.hiddenSampleNames(context)
+    override fun hideSampleName(name: String) = SoundFontRegistry.hideSampleName(context, name)
+    override fun addUserSoundFont(sourceName: String, bytes: ByteArray): SoundFontEntry =
+        SoundFontRegistry.addUserSoundFont(context, sourceName, bytes)
+    override fun removeEntry(entryId: String): SoundFontEntry? = SoundFontRegistry.removeEntry(context, entryId)
+}
+
+fun interface SoundFontSynthPort {
+    fun loadExtraSoundFont(path: String): Int
+}
+
+data class SoundFontCatalogSnapshot(
+    val coreOptions: List<InstrumentOption> = InstrumentCatalog.coreOptions(),
+    val additionalOptions: List<InstrumentOption> = emptyList(),
+    val loadedSoundFonts: Map<String, LoadedSoundFont> = emptyMap(),
+    val hiddenSampleNames: Set<String> = emptySet(),
+    val configItems: List<SoundFontConfigItem> = SoundFontRegistry.buildConfigItems(emptySet(), emptyList()),
+    val statusMessage: String = ""
+) {
+    val allOptions: List<InstrumentOption> get() = coreOptions + additionalOptions
+}
+
+sealed class AddSoundFontResult {
+    data class Loaded(val snapshot: SoundFontCatalogSnapshot, val entry: SoundFontEntry, val presetCount: Int) : AddSoundFontResult()
+    data class Failed(val message: String) : AddSoundFontResult()
+}
+
+data class DeleteSoundFontResult(
+    val snapshot: SoundFontCatalogSnapshot,
+    val fallbackInstrument: String? = null
+)
+
+/**
+ * Deep module owning SoundFont lifecycle, bundled-entry migration, preset classification,
+ * instrument option/bank/color resolution, and config list state behind [SoundFontStoragePort]
+ * and [SoundFontSynthPort] seams.
+ */
+class SoundFontCatalog(
+    private val storage: SoundFontStoragePort,
+    private val synth: SoundFontSynthPort,
+    private val parseSf2: (File) -> Sf2ParseResult = Sf2Parser::parseSoundFont
+) {
+    private val loaded = linkedMapOf<String, LoadedSoundFont>()
+
+    var snapshot: SoundFontCatalogSnapshot = SoundFontCatalogSnapshot()
+        private set
+
+    fun initialize(): SoundFontCatalogSnapshot {
+        migrateLegacyBundledEntries()
+        val corePresets = try {
+            parseSf2(storage.coreSoundFontFile()).presets
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val coreAll = InstrumentCatalog.coreAllOptions(corePresets)
+        val hiddenSamples = storage.hiddenSampleNames()
+        loaded.clear()
+        return publishSnapshot(
+            coreOptions = coreAll,
+            hiddenSamples = hiddenSamples,
+            statusMessage = "GeneralUser GS loaded: ${coreAll.size} preset(s)"
+        )
+    }
+
+    fun addUserSoundFont(sourceName: String, bytes: ByteArray): AddSoundFontResult {
+        return try {
+            val entry = storage.addUserSoundFont(sourceName, bytes)
+            val file = storage.fileFor(entry)
+            val parsed = parseSf2(file)
+            val sfid = synth.loadExtraSoundFont(file.absolutePath)
+            if (sfid < 0) {
+                return AddSoundFontResult.Failed("Added ${entry.displayName} but failed to load in synth")
+            }
+            loaded[entry.id] = LoadedSoundFont(entry, sfid, parsed.presets, parsed.metadata)
+            val next = publishSnapshot(
+                coreOptions = snapshot.coreOptions,
+                hiddenSamples = storage.hiddenSampleNames(),
+                statusMessage = "Loaded ${entry.displayName} (${parsed.presets.size} presets) into Additional"
+            )
+            AddSoundFontResult.Loaded(next, entry, parsed.presets.size)
+        } catch (error: Exception) {
+            AddSoundFontResult.Failed("Add SoundFont failed: ${error.message ?: "error"}")
+        }
+    }
+
+    fun deleteConfigItem(item: SoundFontConfigItem, currentSelectedInstrument: String): DeleteSoundFontResult {
+        if (item.isCore || item.displayName == "GeneralUser GS") {
+            return DeleteSoundFontResult(snapshot)
+        }
+        val entry = item.entry
+        return if (entry != null) {
+            storage.removeEntry(entry.id)
+            loaded.remove(entry.id)
+            val next = publishSnapshot(
+                coreOptions = snapshot.coreOptions,
+                hiddenSamples = snapshot.hiddenSampleNames,
+                statusMessage = "Removed ${item.displayName}; active SoundFont: GeneralUser GS"
+            )
+            val currentOption = resolveOption(currentSelectedInstrument)
+            val fallback = if (currentOption == null || currentOption.soundFontId == entry.id) {
+                "SF_SOFT_KEY"
+            } else {
+                null
+            }
+            DeleteSoundFontResult(next, fallback)
+        } else {
+            storage.hideSampleName(item.displayName)
+            val next = publishSnapshot(
+                coreOptions = snapshot.coreOptions,
+                hiddenSamples = storage.hiddenSampleNames(),
+                statusMessage = "Removed ${item.displayName}"
+            )
+            DeleteSoundFontResult(next)
+        }
+    }
+
+    fun loadedFont(entryId: String): LoadedSoundFont? = loaded[entryId]
+
+    fun resolveOption(id: String): InstrumentOption? {
+        val options = snapshot.allOptions
+        options.firstOrNull { it.id == id }?.let { return it }
+        return resolveInstrument(id, options)
+    }
+
+    fun resolveBankProgram(id: String): Pair<Int, Int>? =
+        InstrumentCatalog.resolveBankProgram(id, snapshot.allOptions)
+
+    fun resolveAudioInstrument(id: String): ResolvedAudioInstrument? =
+        resolveOption(id)?.let { option ->
+            ResolvedAudioInstrument(
+                sfid = sfidFor(option),
+                bank = option.bank,
+                program = option.program
+            )
+        }
+
+    fun sfidFor(option: InstrumentOption): Int {
+        if (option.soundFontId == CORE_SOUNDFONT_ID) return -1
+        return loaded[option.soundFontId]?.sfid ?: -1
+    }
+
+    fun strokeColorHex(instrumentId: String): String {
+        val option = resolveOption(instrumentId) ?: return "#5146A5"
+        if (option.soundFontId != CORE_SOUNDFONT_ID) {
+            val font = loaded[option.soundFontId]
+            val sfKey = font?.metadata?.inam?.ifBlank { font.entry.displayName }
+                ?: font?.entry?.displayName
+                ?: option.soundFontId
+            return InstrumentPalette.additionalBrushColorHex(
+                soundFontKey = sfKey,
+                bank = option.bank,
+                program = option.program,
+                presetName = option.name,
+                category = option.group
+            )
+        }
+        return InstrumentPalette.colorHex(option.bank, option.program)
+            ?: InstrumentPalette.categoryColorHex(option.group)
+            ?: "#5146A5"
+    }
+
+    private fun migrateLegacyBundledEntries() {
+        try {
+            val current = storage.loadEntries()
+            val cleaned = current.filterNot {
+                it.bundledAsset?.contains("merlin_orchestra", ignoreCase = true) == true ||
+                    it.fileName.contains("merlin_orchestra", ignoreCase = true) ||
+                    it.bundledAsset?.contains("GeneralUser-GS", ignoreCase = true) == true ||
+                    it.fileName.equals("GeneralUser-GS.sf2", ignoreCase = true)
+            }
+            if (cleaned.size != current.size) {
+                current.filter { it !in cleaned }.forEach { e ->
+                    try { storage.fileFor(e).delete() } catch (_: Exception) {}
+                }
+                storage.saveEntries(cleaned)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun publishSnapshot(
+        coreOptions: List<InstrumentOption>,
+        hiddenSamples: Set<String>,
+        statusMessage: String
+    ): SoundFontCatalogSnapshot {
+        val loadedSnapshot = loaded.toMap()
+        val additionalOptions = loadedSnapshot.values.flatMap { l ->
+            InstrumentCatalog.customOptions(l.entry, l.presets, l.metadata)
+        }
+        val configItems = SoundFontRegistry.buildConfigItems(
+            hiddenSamples = hiddenSamples,
+            loadedEntries = loadedSnapshot.values.map { it.entry }
+        )
+        return SoundFontCatalogSnapshot(
+            coreOptions = coreOptions,
+            additionalOptions = additionalOptions,
+            loadedSoundFonts = loadedSnapshot,
+            hiddenSampleNames = hiddenSamples,
+            configItems = configItems,
+            statusMessage = statusMessage
+        ).also { snapshot = it }
+    }
 }

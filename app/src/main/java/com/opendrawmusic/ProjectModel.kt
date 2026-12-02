@@ -732,15 +732,7 @@ object MidiExporter {
 
     private fun resolveMidiInstrument(id: String, resolver: ((String) -> Pair<Int, Int>?)? = null): Pair<Int, Int>? {
         resolver?.invoke(id)?.let { return it.first.coerceIn(0, 127) to it.second.coerceIn(0, 127) }
-        instruments.firstOrNull { it.id == id }?.let { return 0 to it.program }
-        if (InstrumentCatalog.isCustomId(id)) {
-            val parts = id.split(":")
-            if (parts.size >= 4) {
-                val bank = parts[parts.size - 2].toIntOrNull() ?: return null
-                val program = parts.last().toIntOrNull() ?: return null
-                return bank.coerceIn(0, 127) to program.coerceIn(0, 127)
-            }
-        }
+        InstrumentCatalog.resolveBankProgram(id)?.let { return it.first.coerceIn(0, 127) to it.second.coerceIn(0, 127) }
         return null
     }
 

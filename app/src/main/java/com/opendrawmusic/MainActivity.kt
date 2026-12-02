@@ -132,13 +132,16 @@ class MainActivity : ComponentActivity() {
     private var libraryProjects by mutableStateOf(emptyList<MusicProject>())
     private var pendingExport: ByteArray? = null
 
-    private val loadedSoundFonts = linkedMapOf<String, LoadedSoundFont>()
-    private var hiddenSampleNames by mutableStateOf(emptySet<String>())
-    private var soundFontRevision by mutableIntStateOf(0)
-    private var coreInstrumentOptions by mutableStateOf(InstrumentCatalog.coreOptions())
-    private var additionalInstrumentOptions by mutableStateOf(emptyList<InstrumentOption>())
-    private val instrumentOptions: List<InstrumentOption>
-        get() = coreInstrumentOptions + additionalInstrumentOptions
+    private val soundFontCatalog: SoundFontCatalog by lazy(LazyThreadSafetyMode.NONE) {
+        SoundFontCatalog(
+            storage = AndroidSoundFontStoragePort(this),
+            synth = SoundFontSynthPort { path -> loadExtraSoundFont(path) }
+        )
+    }
+    private var catalogSnapshot by mutableStateOf(SoundFontCatalogSnapshot())
+    private val coreInstrumentOptions: List<InstrumentOption> get() = catalogSnapshot.coreOptions
+    private val additionalInstrumentOptions: List<InstrumentOption> get() = catalogSnapshot.additionalOptions
+    private val instrumentOptions: List<InstrumentOption> get() = catalogSnapshot.allOptions
 
     private val openProject = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importProject(uri)
@@ -243,15 +246,7 @@ class MainActivity : ComponentActivity() {
                     this@MainActivity.renderDrawPreviewAudio(frames, output)
             },
             audioOutput = AndroidAudioOutputPort(::createAudioTrack),
-            resolveInstrument = { id ->
-                resolveOption(id)?.let { option ->
-                    ResolvedAudioInstrument(
-                        sfid = sfidFor(option),
-                        bank = option.bank,
-                        program = option.program
-                    )
-                }
-            },
+            resolveInstrument = { id -> soundFontCatalog.resolveAudioInstrument(id) },
             dispatchUi = { block -> runOnUiThread { block() } },
             onWavReady = { wav, suggestedName ->
                 pendingExport = wav
@@ -306,72 +301,21 @@ class MainActivity : ComponentActivity() {
     private fun initializeSoundFonts() {
         Log.i("OpenDrawMusic", "initializeSoundFonts start")
         try {
-            // Remove old bundled entries now merged into the single core bundle
-            try {
-                val current = SoundFontRegistry.loadEntries(this)
-                val cleaned = current.filterNot {
-                    it.bundledAsset?.contains("merlin_orchestra", ignoreCase = true) == true ||
-                        it.fileName.contains("merlin_orchestra", ignoreCase = true) ||
-                        it.bundledAsset?.contains("GeneralUser-GS", ignoreCase = true) == true ||
-                        it.fileName.equals("GeneralUser-GS.sf2", ignoreCase = true)
-                }
-                if (cleaned.size != current.size) {
-                    current.filter { it !in cleaned }.forEach { e -> try { SoundFontRegistry.fileFor(this, e).delete() } catch (_: Exception) {} }
-                    SoundFontRegistry.saveEntries(this, cleaned)
-                    Log.i("OpenDrawMusic", "Removed old bundled extra SoundFont entries (merged into core bundle)")
-                }
-            } catch (e: Exception) {
-                Log.w("OpenDrawMusic", "Bundled-entry migration skipped", e)
-            }
-
-            // Parse presets from the single bundled GeneralUser GS SoundFont (core.sf2)
-            val corePath = File(filesDir, "core.sf2")
-            val corePresets = try { Sf2Parser.parsePresets(corePath) } catch (e: Exception) {
-                Log.e("OpenDrawMusic", "Failed to parse core bundle presets", e)
-                emptyList()
-            }
-            val coreAll = InstrumentCatalog.coreAllOptions(corePresets)
-
-            // Extra soundfonts remain on disk in filesDir/soundfonts/ and are NOT auto-loaded at startup;
-            // they load only when imported/selected into Additional Loaded Instrument.
-            val hiddenSamples = SoundFontRegistry.hiddenSampleNames(this)
+            val next = soundFontCatalog.initialize()
             runOnUiThread {
-                hiddenSampleNames = hiddenSamples
-                loadedSoundFonts.clear()
-                soundFontRevision++
-                coreInstrumentOptions = coreAll
-                additionalInstrumentOptions = emptyList()
-                status = "GeneralUser GS loaded: ${coreAll.size} preset(s)"
+                catalogSnapshot = next
+                status = next.statusMessage
             }
-            Log.i("OpenDrawMusic", "initializeSoundFonts done corePresets=${corePresets.size} coreAll=${coreAll.size}")
+            Log.i("OpenDrawMusic", "initializeSoundFonts done coreAll=${next.coreOptions.size}")
         } catch (error: Throwable) {
             Log.e("OpenDrawMusic", "initializeSoundFonts failed", error)
             runOnUiThread { status = "SoundFont init failed: ${error.message ?: error::class.java.simpleName}" }
         }
     }
 
-    private fun resolveOption(id: String): InstrumentOption? {
-        instrumentOptions.firstOrNull { it.id == id }?.let { return it }
-        return resolveInstrument(id, instrumentOptions)
-    }
+    private fun resolveOption(id: String): InstrumentOption? = soundFontCatalog.resolveOption(id)
 
-    private fun resolveBankProgram(id: String): Pair<Int, Int>? {
-        instruments.firstOrNull { it.id == id }?.let { return 0 to it.program }
-        if (InstrumentCatalog.isCustomId(id)) {
-            val parts = id.split(":")
-            if (parts.size >= 4) {
-                val bank = parts[parts.size - 2].toIntOrNull()
-                val program = parts.last().toIntOrNull()
-                if (bank != null && program != null) return bank to program
-            }
-        }
-        return null
-    }
-
-    private fun sfidFor(option: InstrumentOption): Int {
-        if (option.soundFontId == CORE_SOUNDFONT_ID) return -1
-        return loadedSoundFonts[option.soundFontId]?.sfid ?: -1
-    }
+    private fun resolveBankProgram(id: String): Pair<Int, Int>? = soundFontCatalog.resolveBankProgram(id)
 
     private fun cancelDrawRowPreview() {
         audioEngine.cancelDrawRowPreview()
@@ -759,12 +703,8 @@ class MainActivity : ComponentActivity() {
             )
         }
         if (showSoundFonts) {
-            val loadedEntries = remember(soundFontRevision) { loadedSoundFonts.values.map { it.entry } }
-            val configItems = remember(hiddenSampleNames, loadedEntries) {
-                SoundFontRegistry.buildConfigItems(hiddenSampleNames, loadedEntries)
-            }
             SoundFontDialog(
-                items = configItems,
+                items = catalogSnapshot.configItems,
                 onDismiss = { showSoundFonts = false },
                 onDelete = { item -> deleteSoundFontConfigItem(item) }
             )
@@ -823,32 +763,8 @@ class MainActivity : ComponentActivity() {
      * keep the pre-existing family palette. Shared by the grid and the frame-strip
      * thumbnails so they always agree.
      */
-    private fun strokeColorFor(stroke: ProjectStroke): Color {
-        val option = resolveOption(stroke.instrument)
-        if (option != null) {
-            if (option.soundFontId != CORE_SOUNDFONT_ID) {
-                val loaded = loadedSoundFonts[option.soundFontId]
-                val sfKey = loaded?.metadata?.inam?.ifBlank { loaded.entry.displayName }
-                    ?: loaded?.entry?.displayName
-                    ?: option.soundFontId
-                val hex = InstrumentPalette.additionalBrushColorHex(
-                    soundFontKey = sfKey,
-                    bank = option.bank,
-                    program = option.program,
-                    presetName = option.name,
-                    category = option.group
-                )
-                return Color(InstrumentPalette.parseColor(hex))
-            }
-            InstrumentPalette.colorHex(option.bank, option.program)?.let { hex ->
-                return Color(InstrumentPalette.parseColor(hex))
-            }
-            InstrumentPalette.categoryColorHex(option.group)?.let { hex ->
-                return Color(InstrumentPalette.parseColor(hex))
-            }
-        }
-        return Color(0xFF5146A5)
-    }
+    private fun strokeColorFor(stroke: ProjectStroke): Color =
+        Color(InstrumentPalette.parseColor(soundFontCatalog.strokeColorHex(stroke.instrument)))
 
     /**
      * Frame strip (§3.3): sits directly below the note grid. One thumbnail per frame in
@@ -1686,47 +1602,33 @@ class MainActivity : ComponentActivity() {
                 return
             }
             val name = uri.lastPathSegment ?: "soundfont.sf2"
-            val entry = SoundFontRegistry.addUserSoundFont(this, name, bytes)
-            val file = SoundFontRegistry.fileFor(this, entry)
-            val parsed = Sf2Parser.parseSoundFont(file)
-            val presets = parsed.presets
-            val sfid = loadExtraSoundFont(file.absolutePath)
-            if (sfid < 0) {
-                status = "Added ${entry.displayName} but failed to load in synth"
-                return
+            when (val result = soundFontCatalog.addUserSoundFont(name, bytes)) {
+                is AddSoundFontResult.Loaded -> {
+                    catalogSnapshot = result.snapshot
+                    status = result.snapshot.statusMessage
+                }
+                is AddSoundFontResult.Failed -> {
+                    status = result.message
+                }
             }
-            loadedSoundFonts[entry.id] = LoadedSoundFont(entry, sfid, presets, parsed.metadata)
-            hiddenSampleNames = SoundFontRegistry.hiddenSampleNames(this)
-            soundFontRevision++
-            additionalInstrumentOptions = loadedSoundFonts.values.flatMap { l -> InstrumentCatalog.customOptions(l.entry, l.presets, l.metadata) }
-            status = "Loaded ${entry.displayName} (${presets.size} presets) into Additional"
         } catch (error: Exception) {
             status = "Add SoundFont failed: ${error.message ?: "error"}"
         }
     }
 
     private fun deleteSoundFontConfigItem(item: SoundFontConfigItem) {
-        if (item.isCore || item.displayName == "GeneralUser GS") return
-        val entry = item.entry
-        if (entry != null) {
-            SoundFontRegistry.removeEntry(this, entry.id)
-            loadedSoundFonts.remove(entry.id)
-            soundFontRevision++
-            additionalInstrumentOptions = loadedSoundFonts.values.flatMap { l -> InstrumentCatalog.customOptions(l.entry, l.presets, l.metadata) }
-            val currentOption = resolveOption(project.selectedInstrument)
-            if (currentOption == null || currentOption.soundFontId == entry.id) {
-                dispatchSession { updateSettings { it.copy(selectedInstrument = "SF_SOFT_KEY") } }
-            }
-            status = "Removed ${item.displayName}; active SoundFont: GeneralUser GS"
-        } else {
-            SoundFontRegistry.hideSampleName(this, item.displayName)
-            hiddenSampleNames = SoundFontRegistry.hiddenSampleNames(this)
-            status = "Removed ${item.displayName}"
+        val result = soundFontCatalog.deleteConfigItem(item, project.selectedInstrument)
+        catalogSnapshot = result.snapshot
+        result.fallbackInstrument?.let { fallback ->
+            dispatchSession { updateSettings { it.copy(selectedInstrument = fallback) } }
+        }
+        if (result.snapshot.statusMessage.isNotBlank()) {
+            status = result.snapshot.statusMessage
         }
     }
 
     private fun verifySoundFont(entry: SoundFontEntry) {
-        val loaded = loadedSoundFonts[entry.id] ?: run {
+        val loaded = soundFontCatalog.loadedFont(entry.id) ?: run {
             status = "SoundFont not loaded: ${entry.displayName}"
             return
         }
