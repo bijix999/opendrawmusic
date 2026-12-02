@@ -104,4 +104,10 @@ class LayerPerFrameTest {
         assertTrue(result.layersByFrame.containsKey(1))
         assertTrue(result.layersByFrame.containsKey(2))
     }
+
+    @Test
+    fun `layerToggleLabel flips caret between closed and open states`() {
+        assertEquals("Layer 1/2 \u25BE", layerToggleLabel(activeIndex = 0, totalLayers = 2, isOpen = false))
+        assertEquals("Layer 1/2 \u25B4", layerToggleLabel(activeIndex = 0, totalLayers = 2, isOpen = true))
+    }
 }

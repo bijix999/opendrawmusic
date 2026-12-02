@@ -7,13 +7,18 @@ import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.combinedClickable
@@ -53,10 +58,16 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -77,6 +88,7 @@ import java.io.IOException
 import android.util.Log
 import kotlin.concurrent.thread
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     private var project by mutableStateOf(MusicProject())
@@ -402,10 +414,16 @@ class MainActivity : ComponentActivity() {
             }
         }
         val palette = LocalAppPalette.current
+        var rootOriginInWindow by remember { mutableStateOf(Offset.Zero) }
+        var layerButtonBounds by remember { mutableStateOf(Rect.Zero) }
+        BackHandler(enabled = showLayerPanel) {
+            showLayerPanel = false
+        }
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .background(palette.background)
+                .onGloballyPositioned { rootOriginInWindow = it.positionInRoot() }
         ) {
             val compactWidth = maxWidth < 320.dp
             val horizontalPadding = if (compactWidth) 10.dp else 12.5.dp
@@ -452,11 +470,8 @@ class MainActivity : ComponentActivity() {
                             readoutHeight = 28.dp,
                             showLayerPanel = showLayerPanel,
                             onToggleLayerPanel = { showLayerPanel = !showLayerPanel },
-                            onDismissLayerPanel = { showLayerPanel = false },
-                            onRequestDeleteLayer = { confirmDeleteLayerIndex = it },
-                            onImportMidiAsLayer = {
-                                showLayerPanel = false
-                                importMidiAsLayerLauncher.launch(arrayOf("audio/midi", "audio/x-midi", "application/x-midi", "*/*"))
+                            onLayerButtonPositioned = { bounds ->
+                                layerButtonBounds = bounds.translate(-rootOriginInWindow.x, -rootOriginInWindow.y)
                             }
                         )
                         FrameStrip(s = 0.85f, stripHeight = 56.dp)
@@ -556,11 +571,8 @@ class MainActivity : ComponentActivity() {
                         readoutHeight = 28.dp,
                         showLayerPanel = showLayerPanel,
                         onToggleLayerPanel = { showLayerPanel = !showLayerPanel },
-                        onDismissLayerPanel = { showLayerPanel = false },
-                        onRequestDeleteLayer = { confirmDeleteLayerIndex = it },
-                        onImportMidiAsLayer = {
-                            showLayerPanel = false
-                            importMidiAsLayerLauncher.launch(arrayOf("audio/midi", "audio/x-midi", "application/x-midi", "*/*"))
+                        onLayerButtonPositioned = { bounds ->
+                            layerButtonBounds = bounds.translate(-rootOriginInWindow.x, -rootOriginInWindow.y)
                         }
                     )
                     Spacer(Modifier.height(sectionGap))
@@ -572,6 +584,62 @@ class MainActivity : ComponentActivity() {
                         compact = false,
                         onOpenLibrary = { libraryProjects = savedProjects(); showLibrary = true },
                         onOpenSettings = { showSettings = true }
+                    )
+                }
+            }
+            if (showLayerPanel) {
+                val density = LocalDensity.current
+                val rootWidthPx = with(density) { maxWidth.toPx() }
+                val rootHeightPx = with(density) { maxHeight.toPx() }
+                val cardWidthPx = with(density) { 280.dp.toPx() }
+                val marginPx = with(density) { 8.dp.toPx() }
+                val gapPx = with(density) { 4.dp.toPx() }
+                val minCardHeightPx = with(density) { 220.dp.toPx() }
+                val desiredX = if (layerButtonBounds != Rect.Zero) layerButtonBounds.right - cardWidthPx else rootWidthPx - cardWidthPx - marginPx
+                val offsetX = desiredX.coerceIn(marginPx, (rootWidthPx - cardWidthPx - marginPx).coerceAtLeast(marginPx)).roundToInt()
+                val desiredY = if (layerButtonBounds != Rect.Zero) layerButtonBounds.bottom + gapPx else with(density) { 140.dp.toPx() }
+                val offsetY = desiredY.coerceIn(marginPx, (rootHeightPx - minCardHeightPx - marginPx).coerceAtLeast(marginPx)).roundToInt()
+                val frameObj = project.selectedFrameObj
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(layerButtonBounds) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val inToggle = layerButtonBounds.contains(down.position)
+                                if (inToggle) {
+                                    val up = waitForUpOrCancellation()
+                                    down.consume()
+                                    if (up != null && layerButtonBounds.contains(up.position)) {
+                                        showLayerPanel = false
+                                    }
+                                } else {
+                                    down.consume()
+                                    waitForUpOrCancellation()?.consume()
+                                    showLayerPanel = false
+                                }
+                            }
+                        }
+                ) {
+                    LayerPanelPopup(
+                        layers = frameObj.layers,
+                        activeLayerIndex = frameObj.safeActiveLayerIndex,
+                        steps = project.steps,
+                        rows = project.rows,
+                        brushType = brushType,
+                        instrumentNameFor = { id -> resolveOption(id)?.name ?: id },
+                        strokeColorFor = { stroke -> strokeColorFor(stroke) },
+                        onSelectLayer = { idx -> selectLayer(idx) },
+                        onToggleVisible = { idx -> toggleLayerVisibility(idx) },
+                        onRequestDelete = { confirmDeleteLayerIndex = it },
+                        onReorderLayer = { from, to -> reorderLayer(from, to) },
+                        onAddLayer = { addLayer() },
+                        onImportMidiAsLayer = {
+                            showLayerPanel = false
+                            importMidiAsLayerLauncher.launch(arrayOf("audio/midi", "audio/x-midi", "application/x-midi", "*/*"))
+                        },
+                        onDismiss = { showLayerPanel = false },
+                        modifier = Modifier.offset { IntOffset(offsetX, offsetY) }
                     )
                 }
             }
@@ -985,9 +1053,7 @@ class MainActivity : ComponentActivity() {
         readoutHeight: Dp = 28.dp,
         showLayerPanel: Boolean = false,
         onToggleLayerPanel: () -> Unit = {},
-        onDismissLayerPanel: () -> Unit = {},
-        onRequestDeleteLayer: (Int) -> Unit = {},
-        onImportMidiAsLayer: () -> Unit = {}
+        onLayerButtonPositioned: (Rect) -> Unit = {}
     ) {
         val palette = LocalAppPalette.current
         val currentFrameObj = project.selectedFrameObj
@@ -1017,39 +1083,30 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier
                             .height(26.dp)
                             .widthIn(min = 96.dp, max = 148.dp)
+                            .onGloballyPositioned { onLayerButtonPositioned(it.boundsInRoot()) }
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (palette.isDark) palette.surface else Color(0xFFF3EDF7))
-                            .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+                            .background(
+                                if (showLayerPanel) palette.selectedItemBg
+                                else if (palette.isDark) palette.surface
+                                else Color(0xFFF3EDF7)
+                            )
+                            .border(
+                                width = if (showLayerPanel) 1.5.dp else 1.dp,
+                                color = if (showLayerPanel) palette.primary else palette.border,
+                                shape = RoundedCornerShape(10.dp)
+                            )
                             .clickable(onClick = onToggleLayerPanel)
                             .padding(horizontal = 10.dp)
                             .semantics { contentDescription = "Layer ${activeLayerIdx + 1} of ${currentLayers.size}" },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            "Layer ${activeLayerIdx + 1}/${currentLayers.size} \u25BE",
+                            layerToggleLabel(activeLayerIdx, currentLayers.size, showLayerPanel),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                             color = palette.primaryText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (showLayerPanel) {
-                        LayerPanelPopup(
-                            layers = currentLayers,
-                            activeLayerIndex = activeLayerIdx,
-                            steps = project.steps,
-                            rows = project.rows,
-                            brushType = brushType,
-                            instrumentNameFor = { id -> resolveOption(id)?.name ?: id },
-                            strokeColorFor = { stroke -> strokeColorFor(stroke) },
-                            onSelectLayer = { idx -> selectLayer(idx) },
-                            onToggleVisible = { idx -> toggleLayerVisibility(idx) },
-                            onRequestDelete = onRequestDeleteLayer,
-                            onReorderLayer = { from, to -> reorderLayer(from, to) },
-                            onAddLayer = { addLayer() },
-                            onImportMidiAsLayer = onImportMidiAsLayer,
-                            onDismiss = onDismissLayerPanel
                         )
                     }
                 }

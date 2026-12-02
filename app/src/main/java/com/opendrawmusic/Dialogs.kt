@@ -1080,6 +1080,9 @@ internal fun LibraryDialog(
     }
 }
 
+internal fun layerToggleLabel(activeIndex: Int, totalLayers: Int, isOpen: Boolean): String =
+    "Layer ${activeIndex + 1}/$totalLayers ${if (isOpen) "\u25B4" else "\u25BE"}"
+
 @Composable
 internal fun LayerPanelPopup(
     layers: List<ProjectLayer>,
@@ -1095,7 +1098,8 @@ internal fun LayerPanelPopup(
     onReorderLayer: (Int, Int) -> Unit,
     onAddLayer: () -> Unit,
     onImportMidiAsLayer: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val palette = LocalAppPalette.current
     val safeActive = activeLayerIndex.coerceIn(0, (layers.size - 1).coerceAtLeast(0))
@@ -1106,21 +1110,19 @@ internal fun LayerPanelPopup(
     } else {
         "Active: ${activeLayer.name} · ${instrumentNameFor(activeLayer.instrument)}"
     }
-    Popup(
-        alignment = Alignment.TopEnd,
-        onDismissRequest = onDismiss,
-        properties = PopupProperties(focusable = true)
+    Surface(
+        modifier = modifier
+            .width(280.dp)
+            .heightIn(max = 360.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {},
+        shape = RoundedCornerShape(16.dp),
+        color = palette.surfaceContainer,
+        border = BorderStroke(1.dp, palette.border),
+        shadowElevation = 6.dp
     ) {
-        Surface(
-            modifier = Modifier
-                .padding(top = 30.dp)
-                .width(280.dp)
-                .heightIn(max = 360.dp),
-            shape = RoundedCornerShape(16.dp),
-            color = palette.surfaceContainer,
-            border = BorderStroke(1.dp, palette.border),
-            shadowElevation = 6.dp
-        ) {
             Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
                 Text(
                     statusText,
@@ -1310,5 +1312,4 @@ internal fun LayerPanelPopup(
                 }
             }
         }
-    }
 }
