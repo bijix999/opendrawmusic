@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -124,6 +125,10 @@ internal fun GridCanvas(
     var viewportHeightPx by remember { mutableFloatStateOf(0f) }
     var activeDrawRow by remember { mutableIntStateOf(-1) }
     var isActivelyDrawing by remember { mutableStateOf(false) }
+    var isAutoScrollCandidate by remember { mutableStateOf(false) }
+    var lastPointerScreenPos by remember { mutableStateOf(Offset.Zero) }
+    var activeCollectCallback by remember { mutableStateOf<((Offset) -> Unit)?>(null) }
+    val autoScrollController = remember { EdgeAutoScrollController() }
     var initializedProjectId by remember { mutableStateOf("") }
     val cellSizePx = squareCellSize(viewportWidthPx, project.steps)
     val totalGridHeightPx = cellSizePx * project.rows.toFloat()
@@ -166,7 +171,37 @@ internal fun GridCanvas(
         if (isPlaying) {
             activeDrawRow = -1
             isActivelyDrawing = false
+            isAutoScrollCandidate = false
+            autoScrollController.reset()
             currentOnCancelDrawPreview()
+        }
+    }
+    LaunchedEffect(isAutoScrollCandidate, maxScrollPx) {
+        if (!isAutoScrollCandidate || maxScrollPx <= 0f) return@LaunchedEffect
+        var prevNs = withFrameNanos { it }
+        while (isAutoScrollCandidate && maxScrollPx > 0f) {
+            val nowNs = withFrameNanos { it }
+            val dtSeconds = ((nowNs - prevNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
+            prevNs = nowNs
+            val velocity = autoScrollController.stepVelocity(
+                screenY = lastPointerScreenPos.y,
+                viewportHeightPx = viewportHeightPx,
+                cellSizePx = cellSizePx,
+                scrollOffsetPx = verticalScrollOffsetPx,
+                maxScrollPx = maxScrollPx,
+                nowNs = nowNs
+            )
+            if (velocity != 0f) {
+                val nextOffset = clampedVerticalScrollOffset(
+                    verticalScrollOffsetPx + velocity * dtSeconds,
+                    totalGridHeightPx,
+                    viewportHeightPx
+                )
+                if (nextOffset != verticalScrollOffsetPx) {
+                    verticalScrollOffsetPx = nextOffset
+                    activeCollectCallback?.invoke(lastPointerScreenPos)
+                }
+            }
         }
     }
 
@@ -273,8 +308,8 @@ internal fun GridCanvas(
                                     } else {
                                         when (brushType) {
                                             BrushType.FREE_DRAW -> {
-                                                val connY = ((result.connectionLine + 0.5f) / project.rows.toFloat()) * totalGridHeightPx - verticalScrollOffsetPx
-                                                path.add(Offset(0f, connY.coerceIn(0f, size.height - 1f)))
+                                                val connY = ((result.connectionLine + 0.5f) / project.rows.toFloat()) * totalGridHeightPx
+                                                path.add(Offset(0f, connY.coerceIn(0f, totalGridHeightPx.coerceAtLeast(1f) - 1f)))
                                                 currentOnLiveChange(emptySet(), path.toList())
                                             }
                                             BrushType.BLOCK -> {
@@ -292,9 +327,10 @@ internal fun GridCanvas(
                                                 } else {
                                                     position.x
                                                 }
+                                                val absY = toAbsoluteCanvasY(position.y, verticalScrollOffsetPx)
                                                 path.add(Offset(
                                                     liveX.coerceIn(0f, size.width - 1f),
-                                                    position.y.coerceIn(0f, size.height - 1f)
+                                                    absY.coerceIn(0f, totalGridHeightPx.coerceAtLeast(1f) - 1f)
                                                 ))
                                                 currentOnLiveChange(emptySet(), path.toList())
                                             }
@@ -307,7 +343,13 @@ internal fun GridCanvas(
                             }
                         }
                         down.consume()
-                        if (!isScrollbarDrag) updateActiveDrawRow(down.position)
+                        if (!isScrollbarDrag) {
+                            lastPointerScreenPos = down.position
+                            activeCollectCallback = ::collect
+                            autoScrollController.onGestureStart(down.position.y, viewportHeightPx, cellSizePx, System.nanoTime())
+                            isAutoScrollCandidate = true
+                            updateActiveDrawRow(down.position)
+                        }
                         var previousMidY: Float? = null
                         do {
                             val event = awaitPointerEvent()
@@ -316,6 +358,8 @@ internal fun GridCanvas(
                                 event.changes.forEach { it.consume() }
                             } else if (pressedChanges.size >= 2) {
                                 isTwoFingerPan = true
+                                isAutoScrollCandidate = false
+                                autoScrollController.reset()
                                 rowFeedbackEnabled = false
                                 rowPreviewTracker.reset()
                                 activeDrawRow = -1
@@ -335,7 +379,11 @@ internal fun GridCanvas(
                             } else {
                                 previousMidY = null
                                 event.changes.forEach { change ->
-                                    if (change.pressed && !isTwoFingerPan) collect(change.position)
+                                    if (change.pressed && !isTwoFingerPan) {
+                                        lastPointerScreenPos = change.position
+                                        autoScrollController.onPointerMove(change.position.y, viewportHeightPx, cellSizePx, System.nanoTime())
+                                        collect(change.position)
+                                    }
                                     change.consume()
                                 }
                             }
@@ -347,6 +395,9 @@ internal fun GridCanvas(
                         }
                     } finally {
                         if (!gestureFinished) currentOnCancelDrawPreview()
+                        isAutoScrollCandidate = false
+                        activeCollectCallback = null
+                        autoScrollController.reset()
                         rowPreviewTracker.reset()
                         activeDrawRow = -1
                         isActivelyDrawing = false
@@ -460,10 +511,23 @@ internal fun GridCanvas(
             verticalScrollOffsetPx = verticalScrollOffsetPx
         )
         if (livePath.size == 1) {
-            drawCircle(palette.liveStroke, radius = liveStrokeWidth * 0.75f, center = livePath[0])
+            val pt = livePath[0]
+            drawCircle(
+                palette.liveStroke,
+                radius = liveStrokeWidth * 0.75f,
+                center = Offset(pt.x, pt.y - verticalScrollOffsetPx)
+            )
         } else if (livePath.size > 1) {
             for (i in 0 until livePath.lastIndex) {
-                drawLine(palette.liveStroke, livePath[i], livePath[i + 1], strokeWidth = liveStrokeWidth, cap = StrokeCap.Round)
+                val p0 = livePath[i]
+                val p1 = livePath[i + 1]
+                drawLine(
+                    palette.liveStroke,
+                    Offset(p0.x, p0.y - verticalScrollOffsetPx),
+                    Offset(p1.x, p1.y - verticalScrollOffsetPx),
+                    strokeWidth = liveStrokeWidth,
+                    cap = StrokeCap.Round
+                )
             }
         }
     }
