@@ -93,7 +93,10 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
-    private var project by mutableStateOf(MusicProject())
+    private val session = ProjectSession()
+    private var sessionState by mutableStateOf(session.state)
+    private val project: MusicProject get() = sessionState.project
+    private val selectedRow: Int get() = sessionState.selectedRow
     private var status by mutableStateOf("Loading SoundFont")
     private var volume by mutableFloatStateOf(0.8f)
     private var isPlaying by mutableStateOf(false)
@@ -110,12 +113,9 @@ class MainActivity : ComponentActivity() {
     private var playbackFrame by mutableIntStateOf(-1)
     /** Set while playing to jump the sequencer to a frame immediately (§3.2.4). */
     @Volatile private var playbackJumpFrame = -1
-    private var selectedRow by mutableIntStateOf(20)
     private var picker by mutableStateOf<String?>(null)
     /** Frame strip long-press menu: index of the thumbnail whose menu is open, -1 = none. */
     private var stripMenuFrame by mutableIntStateOf(-1)
-    /** Frame strip clipboard for Copy / Paste (Fix 16B: holds one copied frame in memory). */
-    private var clipboardPayload by mutableStateOf<ClipboardPayload?>(null)
     private var pendingLayerPasteTarget by mutableStateOf<Pair<Int, Int>?>(null)
     /** Frame strip delete confirmation dialog: index awaiting confirm, -1 = none. */
     private var confirmDeleteFrame by mutableIntStateOf(-1)
@@ -144,13 +144,6 @@ class MainActivity : ComponentActivity() {
     @Volatile private var playbackGeneration = 0
     private var playbackThread: Thread? = null
     private var pendingExport: ByteArray? = null
-
-    /**
-     * Per-frame undo/redo (Run 7 §3.1.5): every frame has its own independent stacks,
-     * held in memory only - never saved to the project JSON. Undo/Redo always acts on
-     * the currently selected frame.
-     */
-    private val frameHistory = FrameHistory()
 
     private val loadedSoundFonts = linkedMapOf<String, LoadedSoundFont>()
     private var hiddenSampleNames by mutableStateOf(emptySet<String>())
@@ -442,8 +435,7 @@ class MainActivity : ComponentActivity() {
             )
             val isLandscape = isLandscapeLayout(maxWidth.value, maxHeight.value)
             val onCellsPaintedAction: (Set<Int>, List<Pair<Float, Float>>) -> Unit = { cells, points ->
-                selectedRow = (cells.lastOrNull()?.div(project.steps) ?: selectedRow).coerceIn(0, project.rows - 1)
-                editCells(cells, points)
+                dispatchSession { paintCells(cells, points, brushType) }
             }
             if (isLandscape) {
                 Row(
@@ -643,7 +635,7 @@ class MainActivity : ComponentActivity() {
                         onReorderLayer = { from, to -> reorderLayer(from, to) },
                         onAddLayer = { addLayer() },
                         onPasteLayer = { pasteCopiedLayerIntoActiveFrame() },
-                        hasCopiedLayer = clipboardPayload is ClipboardPayload.Layer,
+                        hasCopiedLayer = sessionState.hasCopiedLayer,
                         onImportMidiAsLayer = {
                             showLayerPanel = false
                             importMidiAsLayerLauncher.launch(arrayOf("audio/midi", "audio/x-midi", "application/x-midi", "*/*"))
@@ -661,13 +653,7 @@ class MainActivity : ComponentActivity() {
                     selected = project.selectedInstrument,
                     onDismiss = { picker = null },
                     onSelect = { id ->
-                        val frame = project.selectedFrameObj
-                        val activeIdx = frame.safeActiveLayerIndex
-                        val updatedLayers = frame.layers.toMutableList()
-                        if (activeIdx in updatedLayers.indices) {
-                            updatedLayers[activeIdx] = updatedLayers[activeIdx].copy(instrument = id)
-                        }
-                        changeProject(project.withFrameLayers(project.selectedFrame, updatedLayers, activeIdx).copy(selectedInstrument = id))
+                        dispatchSession { setActiveLayerInstrument(id) }
                         picker = null
                     }
                 )
@@ -1179,7 +1165,7 @@ class MainActivity : ComponentActivity() {
                     onStrokeStart = onClearFadeIn,
                     onCellsPainted = onCellsPainted,
                     onAdvanceFrame = onAdvanceFrame,
-                    onSelectedRowChange = { selectedRow = it },
+                    onSelectedRowChange = { row -> dispatchSession { setSelectedRow(row) } },
                     onDrawRowPreview = { hit ->
                         previewDrawRowNote(hit, displayedFrameObj.activeLayer.instrument)
                     },
@@ -1206,7 +1192,7 @@ class MainActivity : ComponentActivity() {
         val undoButton: @Composable (Modifier, Dp) -> Unit = { mod, h ->
             Button(
                 onClick = { undo() },
-                enabled = frameHistory.canUndo(project.selectedFrame, project.selectedActiveLayer.id),
+                enabled = sessionState.canUndo,
                 colors = primaryButtonColors,
                 modifier = mod.height(h),
                 shape = RoundedCornerShape(14.dp),
@@ -1216,7 +1202,7 @@ class MainActivity : ComponentActivity() {
         val redoButton: @Composable (Modifier, Dp) -> Unit = { mod, h ->
             Button(
                 onClick = { redo() },
-                enabled = frameHistory.canRedo(project.selectedFrame, project.selectedActiveLayer.id),
+                enabled = sessionState.canRedo,
                 colors = primaryButtonColors,
                 modifier = mod.height(h),
                 shape = RoundedCornerShape(14.dp),
@@ -1367,7 +1353,7 @@ class MainActivity : ComponentActivity() {
                         strokes = project.frames[index].strokes,
                         highlighted = index == highlight,
                         canDelete = canDelete,
-                        hasCopiedFrame = clipboardPayload != null,
+                        hasCopiedFrame = sessionState.hasCopiedContent,
                         menuExpanded = stripMenuFrame == index,
                         onMenuExpand = { stripMenuFrame = index },
                         onMenuDismiss = { stripMenuFrame = -1 },
@@ -1435,30 +1421,22 @@ class MainActivity : ComponentActivity() {
             }
         }
         pendingLayerPasteTarget?.let { (targetFrameIdx, insertIdx) ->
-            val layerClip = (clipboardPayload as? ClipboardPayload.Layer)?.layer
-            if (layerClip != null) {
+            val copiedName = sessionState.copiedLayerName
+            if (sessionState.hasCopiedLayer && copiedName != null) {
                 AlertDialog(
                     onDismissRequest = { pendingLayerPasteTarget = null },
                     title = { Text("Paste copied layer") },
-                    text = { Text("Choose how to paste \"${layerClip.name}\":") },
+                    text = { Text("Choose how to paste \"$copiedName\":") },
                     confirmButton = {
                         TextButton(onClick = {
                             pendingLayerPasteTarget = null
-                            frameHistory.ensureSize(project.frames.size)
-                            val pos = insertIdx.coerceIn(0, project.frames.size)
-                            frameHistory.insertFrame(pos)
-                            project = pasteLayerAsNewFrame(project, layerClip, pos)
-                            selectedRow = selectedRow.coerceIn(0, project.rows - 1)
-                            status = "Pasted layer as new frame ${pos + 1}"
+                            dispatchSession { pasteLayerAsNewFrame(insertIdx) }
                         }) { Text("Paste as New Frame") }
                     },
                     dismissButton = {
                         TextButton(onClick = {
                             pendingLayerPasteTarget = null
-                            frameHistory.ensureSize(project.frames.size)
-                            project = pasteLayerIntoFrame(project, layerClip, targetFrameIdx)
-                            selectedRow = selectedRow.coerceIn(0, project.rows - 1)
-                            status = "Pasted as layer in frame ${targetFrameIdx + 1}"
+                            dispatchSession { pasteLayerIntoFrame(targetFrameIdx) }
                         }) { Text("Paste as Layer") }
                     }
                 )
@@ -1722,7 +1700,7 @@ class MainActivity : ComponentActivity() {
             additionalInstrumentOptions = loadedSoundFonts.values.flatMap { l -> InstrumentCatalog.customOptions(l.entry, l.presets, l.metadata) }
             val currentOption = resolveOption(project.selectedInstrument)
             if (currentOption == null || currentOption.soundFontId == entry.id) {
-                project = project.copy(selectedInstrument = "SF_SOFT_KEY", updatedAt = System.currentTimeMillis())
+                dispatchSession { updateSettings { it.copy(selectedInstrument = "SF_SOFT_KEY") } }
             }
             status = "Removed ${item.displayName}; active SoundFont: GeneralUser GS"
         } else {
@@ -1770,265 +1748,102 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun changeProject(updated: MusicProject) {
-        // Project-wide settings (BPM, key, scale, instrument, tool, ...). Per the Run 7
-        // lock, Undo/Redo acts on the SELECTED FRAME's content only, so setting changes
-        // are not undo entries (NOT SPECIFIED by the User; simplest consistent choice).
-        if (project != updated) {
-            livePlaybackBpm = updated.bpm
-            project = updated.copy(updatedAt = System.currentTimeMillis())
+    private fun dispatchSession(block: ProjectSession.() -> List<SessionEffect>) {
+        val prevStatus = sessionState.statusMessage
+        val effects = session.block()
+        sessionState = session.state
+        val nextStatus = sessionState.statusMessage
+        if (nextStatus != null && nextStatus != prevStatus) {
+            status = nextStatus
+        }
+        effects.forEach { effect ->
+            when (effect) {
+                is SessionEffect.SyncPlaybackBpm -> livePlaybackBpm = effect.bpm
+                is SessionEffect.JumpPlaybackFrame -> playbackJumpFrame = effect.frameIndex
+                is SessionEffect.RestartPlayback -> startPlayback(fromFrame = effect.fromFrame)
+                is SessionEffect.ToastNotice -> Toast.makeText(this, effect.message, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
-    /** Applies an edit to the selected frame's active layer, recording one undo step for it. */
-    private fun editSelectedFrame(updated: MusicProject) {
-        val index = project.selectedFrame
-        val activeLayer = project.selectedActiveLayer
-        val before = activeLayer.strokes
-        if (updated.selectedActiveLayerStrokes == before && updated.selectedFrame == index) {
-            project = updated.copy(updatedAt = System.currentTimeMillis())
-            return
-        }
-        frameHistory.recordEdit(index, activeLayer.id, before)
-        project = updated.copy(updatedAt = System.currentTimeMillis())
+    private fun changeProject(updated: MusicProject) {
+        dispatchSession { updateSettings { updated } }
     }
 
     private fun loadProject(loaded: MusicProject) {
-        livePlaybackBpm = loaded.bpm
-        project = loaded
-        // History is memory-only: after loading, every frame starts empty (§3.1.5f).
-        frameHistory.reset(loaded.frames.size)
-    }
-
-    private fun editCells(cells: Set<Int>, points: List<Pair<Float, Float>>) {
-        if (cells.isEmpty()) return
-        val activeLayer = project.selectedActiveLayer
-        val before = activeLayer.strokes
-        val brushToolId = brushType.toolId
-        val nextStrokes = applyStrokeEdit(
-            before = before,
-            activeTool = project.selectedTool,
-            instrument = activeLayer.instrument,
-            brushToolId = brushToolId,
-            cells = cells,
-            points = points
-        )
-        if (nextStrokes == before) return
-        editSelectedFrame(project.withFrameStrokes(project.selectedFrame, nextStrokes))
+        dispatchSession { loadProject(loaded) }
     }
 
     private fun undo() {
-        val index = project.selectedFrame
-        val activeLayer = project.selectedActiveLayer
-        val restored = frameHistory.undo(index, activeLayer.id, activeLayer.strokes)
-        if (restored == null) { status = "Undo history is empty"; return }
-        project = project.withFrameStrokes(index, restored).copy(updatedAt = System.currentTimeMillis())
-        status = "Undo"
+        dispatchSession { undo() }
     }
 
     private fun redo() {
-        val index = project.selectedFrame
-        val activeLayer = project.selectedActiveLayer
-        val restored = frameHistory.redo(index, activeLayer.id, activeLayer.strokes)
-        if (restored == null) { status = "Redo history is empty"; return }
-        project = project.withFrameStrokes(index, restored).copy(updatedAt = System.currentTimeMillis())
-        status = "Redo"
+        dispatchSession { redo() }
     }
 
     private fun clearProject() {
-        // Clear affects ONLY the active layer on the selected frame and is one undoable entry.
-        val activeLayer = project.selectedActiveLayer
-        val before = activeLayer.strokes
-        if (before.isEmpty()) return
-        frameHistory.recordEdit(project.selectedFrame, activeLayer.id, before)
-        project = project.withFrameStrokes(project.selectedFrame, emptyList())
-            .copy(updatedAt = System.currentTimeMillis())
-        status = "Cleared ${activeLayer.name} (frame ${project.selectedFrame + 1})"
+        dispatchSession { clearActiveLayer() }
     }
 
     private fun selectLayer(layerIndex: Int) {
-        val frame = project.selectedFrameObj
-        if (layerIndex !in frame.layers.indices) return
-        project = project.withFrameLayers(project.selectedFrame, frame.layers, layerIndex)
-            .copy(updatedAt = System.currentTimeMillis())
+        dispatchSession { selectLayer(layerIndex) }
     }
 
     private fun toggleLayerVisibility(layerIndex: Int) {
-        val frame = project.selectedFrameObj
-        if (layerIndex !in frame.layers.indices) return
-        val nextLayers = frame.layers.toMutableList()
-        nextLayers[layerIndex] = nextLayers[layerIndex].copy(visible = !nextLayers[layerIndex].visible)
-        project = project.withFrameLayers(project.selectedFrame, nextLayers, frame.safeActiveLayerIndex)
-            .copy(updatedAt = System.currentTimeMillis())
+        dispatchSession { toggleLayerVisibility(layerIndex) }
     }
 
     private fun addLayer() {
-        val frame = project.selectedFrameObj
-        val nextLayer = ProjectLayer(
-            name = "Layer ${frame.layers.size + 1}",
-            instrument = project.selectedInstrument
-        )
-        val nextLayers = frame.layers + nextLayer
-        project = project.withFrameLayers(project.selectedFrame, nextLayers, nextLayers.lastIndex)
-            .copy(updatedAt = System.currentTimeMillis())
-        status = "${nextLayer.name} added"
+        dispatchSession { addLayer() }
     }
 
     private fun deleteLayer(layerIndex: Int) {
-        val frame = project.selectedFrameObj
-        if (frame.layers.size <= 1 || layerIndex !in frame.layers.indices) return
-        val removed = frame.layers[layerIndex]
-        frameHistory.deleteLayer(project.selectedFrame, removed.id)
-        val nextLayers = frame.layers.toMutableList().apply { removeAt(layerIndex) }
-        val nextActive = frame.safeActiveLayerIndex.coerceIn(0, nextLayers.lastIndex)
-        project = project.withFrameLayers(project.selectedFrame, nextLayers, nextActive)
-            .copy(updatedAt = System.currentTimeMillis())
-        status = "${removed.name} deleted"
+        dispatchSession { deleteLayer(layerIndex) }
     }
 
     private fun reorderLayer(fromIndex: Int, toIndex: Int) {
-        val frame = project.selectedFrameObj
-        if (fromIndex !in frame.layers.indices || toIndex !in frame.layers.indices || fromIndex == toIndex) return
-        val nextLayers = frame.layers.toMutableList()
-        val moved = nextLayers.removeAt(fromIndex)
-        nextLayers.add(toIndex, moved)
-        val oldActive = frame.safeActiveLayerIndex
-        val nextActive = when (oldActive) {
-            fromIndex -> toIndex
-            in (fromIndex + 1)..toIndex -> oldActive - 1
-            in toIndex until fromIndex -> oldActive + 1
-            else -> oldActive
-        }
-        project = project.withFrameLayers(project.selectedFrame, nextLayers, nextActive)
-            .copy(updatedAt = System.currentTimeMillis())
+        dispatchSession { reorderLayer(fromIndex, toIndex) }
     }
 
-    /** + button (§3.3.3): adds a NEW empty frame and selects it. NOT an undo entry. */
     private fun addFrame() {
-        frameHistory.addFrame()
-        project = project.copy(
-            frames = project.frames + ProjectFrame(),
-            selectedFrame = project.frames.size,
-            updatedAt = System.currentTimeMillis()
-        )
-        status = "Frame ${project.frames.size} added"
-        // Adding during playback restarts from the same playing position with the fresh
-        // frame list (NOT SPECIFIED by the User; simplest consistent behaviour).
-        if (isPlaying) {
-            val from = playbackFrame.coerceIn(0, project.frames.lastIndex)
-            startPlayback(fromFrame = from)
-        }
+        dispatchSession { addFrame(isPlaying = isPlaying, playbackFrame = playbackFrame) }
     }
 
-    /** Fix 16A: auto-advance to next frame (or append new empty frame) when drawing reaches step 23. */
     private fun advanceFrameOnEdge() {
-        val (nextProject, appended) = project.advanceOrAppendEmptyFrame()
-        if (appended) {
-            frameHistory.ensureSize(project.frames.size)
-            frameHistory.addFrame()
-        }
-        project = nextProject.copy(updatedAt = System.currentTimeMillis())
-        selectedRow = selectedRow.coerceIn(0, project.rows - 1)
-        status = if (appended) {
-            "Frame ${project.frames.size} added"
-        } else {
-            "Frame ${project.selectedFrame + 1}/${project.frames.size}"
-        }
+        dispatchSession { advanceFrameOnEdge() }
     }
 
-    /** Fix 16B: copies all grid cells of [index] into the in-memory clipboard. */
     private fun copyFrame(index: Int) {
-        if (index !in project.frames.indices) return
-        clipboardPayload = ClipboardPayload.Frame(project.frames[index].deepCopy())
-        status = "Frame copied"
-        Toast.makeText(this, "Frame copied", Toast.LENGTH_SHORT).show()
+        dispatchSession { copyFrame(index) }
     }
 
     private fun copyLayer(layerIndex: Int) {
-        val layer = project.selectedFrameObj.layers.getOrNull(layerIndex) ?: return
-        clipboardPayload = ClipboardPayload.Layer(layer.deepCopy())
-        status = "Layer copied"
-        Toast.makeText(this, "Layer copied", Toast.LENGTH_SHORT).show()
+        dispatchSession { copyLayer(layerIndex) }
     }
 
     private fun pasteCopiedLayerIntoActiveFrame() {
-        val clip = clipboardPayload as? ClipboardPayload.Layer ?: return
-        frameHistory.ensureSize(project.frames.size)
-        project = pasteLayerIntoFrame(project, clip.layer, project.selectedFrame)
-        selectedRow = selectedRow.coerceIn(0, project.rows - 1)
-        status = "Layer pasted"
+        dispatchSession { pasteLayerIntoActiveFrame() }
     }
 
     private fun handleFrameBarPaste(targetFrameIndex: Int, insertIndex: Int) {
-        when (val clip = clipboardPayload) {
-            is ClipboardPayload.Frame -> pasteFrame(insertIndex)
-            is ClipboardPayload.Layer -> pendingLayerPasteTarget = targetFrameIndex to insertIndex
-            null -> Unit
+        when (sessionState.clipboardType) {
+            ClipboardType.FRAME -> dispatchSession { pasteFrame(insertIndex) }
+            ClipboardType.LAYER -> pendingLayerPasteTarget = targetFrameIndex to insertIndex
+            ClipboardType.NONE -> Unit
         }
     }
 
-    /** Fix 16B: pastes the copied frame at [insertIndex] (before or after) and selects it. */
-    private fun pasteFrame(insertIndex: Int) {
-        val clip = (clipboardPayload as? ClipboardPayload.Frame)?.frame ?: return
-        frameHistory.ensureSize(project.frames.size)
-        val pos = insertIndex.coerceIn(0, project.frames.size)
-        frameHistory.insertFrame(pos)
-        project = project.insertFrameAt(pos, clip.deepCopy()).copy(updatedAt = System.currentTimeMillis())
-        selectedRow = selectedRow.coerceIn(0, project.rows - 1)
-        status = "Frame pasted"
-    }
-
-    /** Fix 16B: inserts a new empty frame at [insertIndex] (before or after) and selects it. */
     private fun addFrameAt(insertIndex: Int) {
-        frameHistory.ensureSize(project.frames.size)
-        val pos = insertIndex.coerceIn(0, project.frames.size)
-        frameHistory.insertFrame(pos)
-        project = project.insertFrameAt(pos, ProjectFrame()).copy(updatedAt = System.currentTimeMillis())
-        selectedRow = selectedRow.coerceIn(0, project.rows - 1)
-        status = "Frame ${pos + 1} added"
+        dispatchSession { addFrameAt(insertIndex) }
     }
 
-    /** Tap a thumbnail (§3.3.5): select that frame; while playing, jump playback to it. */
     private fun selectFrame(index: Int) {
-        if (index !in project.frames.indices) return
-        if (index == project.selectedFrame && !isPlaying) return
-        project = project.copy(selectedFrame = index, updatedAt = System.currentTimeMillis())
-        selectedRow = selectedRow.coerceIn(0, project.rows - 1)
-        if (isPlaying && index != playbackFrame) {
-            // §3.2.4: jump IMMEDIATELY to step 0 of the tapped frame, keep auto-advancing.
-            playbackJumpFrame = index
-            status = "Playing frame ${index + 1}/${project.frames.size}"
-        } else if (!isPlaying) {
-            status = "Frame ${index + 1}/${project.frames.size}"
-        }
+        dispatchSession { selectFrame(index, isPlaying = isPlaying, playbackFrame = playbackFrame) }
     }
 
-    /**
-     * Long-press "Delete frame" confirmed (§3.3.8): removes the frame, discards only its
-     * history, renumbers 1..N, and moves the selection to the previous frame when the
-     * deleted frame was the selected one (frame 1 if the first frame was deleted); a
-     * selection before the deleted frame keeps pointing at the same frame. Not undoable.
-     * The last remaining frame is never deleted.
-     */
     private fun deleteFrame(index: Int) {
-        if (index !in project.frames.indices || project.frames.size <= 1) return
-        val nextFrames = project.frames.filterIndexed { i, _ -> i != index }
-        val nextSelection = when {
-            index < project.selectedFrame -> project.selectedFrame - 1
-            index == project.selectedFrame -> (index - 1).coerceAtLeast(0)
-            else -> project.selectedFrame
-        }.coerceIn(0, nextFrames.lastIndex)
-        frameHistory.deleteFrame(index)
-        project = project.copy(
-            frames = nextFrames,
-            selectedFrame = nextSelection,
-            updatedAt = System.currentTimeMillis()
-        )
-        status = "Frame deleted, ${nextFrames.size} frame(s) left"
-        // §3.3.8d: if playback was running it continues from step 0 of the new selected frame.
-        if (isPlaying) {
-            startPlayback(fromFrame = project.selectedFrame)
-        }
+        dispatchSession { deleteFrame(index, isPlaying = isPlaying) }
     }
 
     private fun saveProject() {
@@ -2385,10 +2200,8 @@ class MainActivity : ComponentActivity() {
     private fun importProject(uri: Uri) {
         try {
             val json = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: run { status = "Import failed: file could not be opened"; return }
-            val imported = MusicProject.fromJson(json)
-            project = imported.copy(id = "import-${System.currentTimeMillis()}")
-            frameHistory.reset(project.frames.size)
-            status = "Imported ${project.title}"
+            val imported = MusicProject.fromJson(json).copy(id = "import-${System.currentTimeMillis()}")
+            dispatchSession { loadProject(imported, status = "Imported ${imported.title}") }
         } catch (error: IOException) {
             status = "Import failed: ${error.message ?: "I/O error"}"
         } catch (error: JSONException) {
@@ -2421,28 +2234,7 @@ class MainActivity : ComponentActivity() {
             val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
                 ?: run { status = "MIDI layer import failed: file could not be opened"; return }
             val result = MidiImporter.importAsLayers(bytes, project = project, instrumentOptions = instrumentOptions)
-            val nextFrames = project.frames.toMutableList()
-            while (nextFrames.size < result.requiredFrameCount) {
-                nextFrames.add(ProjectFrame())
-            }
-            frameHistory.ensureSize(nextFrames.size)
-            for ((frameIdx, importedLayer) in result.layersByFrame) {
-                val frame = nextFrames[frameIdx]
-                val nextLayers = frame.layers + importedLayer.copy(name = "Layer ${frame.layers.size + 1}")
-                val nextActive = if (frameIdx == project.selectedFrame) nextLayers.lastIndex else frame.safeActiveLayerIndex
-                nextFrames[frameIdx] = ProjectFrame(layers = nextLayers, activeLayerIndex = nextActive)
-            }
-            val startFrameActiveInst = nextFrames[project.selectedFrame].activeLayer.instrument
-            project = project.copy(
-                frames = nextFrames,
-                selectedInstrument = startFrameActiveInst,
-                updatedAt = System.currentTimeMillis()
-            )
-            status = if (result.skippedNotes > 0) {
-                "Imported MIDI layer: ${result.importedNotes} notes (${result.skippedNotes} out of range skipped)"
-            } else {
-                "Imported MIDI layer: ${result.importedNotes} notes across ${result.layersByFrame.size} frame(s)"
-            }
+            dispatchSession { importMidiAsLayers(result) }
         } catch (error: IOException) {
             status = "MIDI layer import failed: ${error.message ?: "I/O error"}"
         } catch (error: IllegalArgumentException) {
