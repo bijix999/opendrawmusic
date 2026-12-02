@@ -5,92 +5,26 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonColors
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.lightColorScheme
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
-import androidx.compose.foundation.Image
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
-import org.json.JSONException
 import java.io.File
-import java.io.IOException
-import android.util.Log
 import kotlin.concurrent.thread
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     private val session = ProjectSession()
@@ -131,6 +65,13 @@ class MainActivity : ComponentActivity() {
     private var darkMode by mutableStateOf(false)
     private var libraryProjects by mutableStateOf(emptyList<MusicProject>())
     private var pendingExport: ByteArray? = null
+
+    private val projectStorage: ProjectStorage by lazy(LazyThreadSafetyMode.NONE) {
+        ProjectStorage(
+            projectsDir = File(filesDir, "projects"),
+            documents = AndroidDocumentPort(contentResolver)
+        )
+    }
 
     private val soundFontCatalog: SoundFontCatalog by lazy(LazyThreadSafetyMode.NONE) {
         SoundFontCatalog(
@@ -282,7 +223,123 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(LocalAppPalette provides palette) {
                 MaterialTheme(colorScheme = materialColorScheme(palette)) {
                     Surface(modifier = Modifier.fillMaxSize(), color = palette.background) {
-                        EditorScreen()
+                        EditorScreen(
+                            state = EditorUiState(
+                                session = sessionState,
+                                audio = audioState,
+                                catalog = catalogSnapshot,
+                                volume = volume,
+                                loopPlayback = loopPlayback,
+                                playheadStepPosition = playheadStepPosition,
+                                picker = picker,
+                                stripMenuFrame = stripMenuFrame,
+                                pendingLayerPasteTarget = pendingLayerPasteTarget,
+                                confirmDeleteFrame = confirmDeleteFrame,
+                                exportPopup = exportPopup,
+                                showTempoPopup = showTempoPopup,
+                                showLibrary = showLibrary,
+                                showHelp = showHelp,
+                                showSoundFonts = showSoundFonts,
+                                showSettings = showSettings,
+                                brushType = brushType,
+                                brushSize = brushSize,
+                                darkMode = darkMode,
+                                libraryProjects = libraryProjects
+                            ),
+                            actions = EditorUiActions(
+                                onUpdatePlayheadStepPosition = { playheadStepPosition = it },
+                                onChangeProject = ::changeProject,
+                                onLoadProject = ::loadProject,
+                                onClearProject = ::clearProject,
+                                onUndo = ::undo,
+                                onRedo = ::redo,
+                                onSaveProject = ::saveProject,
+                                onOpenLibrary = {
+                                    libraryProjects = savedProjects()
+                                    showLibrary = true
+                                },
+                                onDismissLibrary = { showLibrary = false },
+                                onOpenSettings = { showSettings = true },
+                                onDismissSettings = { showSettings = false },
+                                onOpenHelp = { showHelp = true },
+                                onDismissHelp = { showHelp = false },
+                                onOpenSoundFonts = { showSoundFonts = true },
+                                onDismissSoundFonts = { showSoundFonts = false },
+                                onDeleteSoundFontConfigItem = ::deleteSoundFontConfigItem,
+                                onOpenTempoPopup = { showTempoPopup = true },
+                                onDismissTempoPopup = { showTempoPopup = false },
+                                onOpenExportPopup = { exportPopup = true },
+                                onDismissExportPopup = { exportPopup = false },
+                                onExportWav = ::exportWav,
+                                onExportMidi = ::exportMidi,
+                                onToggleLoop = {
+                                    loopPlayback = !loopPlayback
+                                    audioEngine.setLoop(loopPlayback)
+                                },
+                                onOpenPicker = { picker = it },
+                                onSetActiveLayerInstrument = { id ->
+                                    dispatchSession { setActiveLayerInstrument(id) }
+                                },
+                                onBrushTypeChange = { brushType = it },
+                                onBrushSizeChange = { brushSize = it },
+                                onVolumeChange = { v ->
+                                    volume = v
+                                    audioEngine.setVolume(v)
+                                },
+                                onDarkModeChange = { enabled ->
+                                    darkMode = enabled
+                                    getSharedPreferences("opendrawmusic_prefs", MODE_PRIVATE)
+                                        .edit()
+                                        .putBoolean("dark_mode", enabled)
+                                        .apply()
+                                },
+                                onImportSoundFont = {
+                                    addSoundFontLauncher.launch(arrayOf("audio/*", "application/octet-stream", "*/*"))
+                                },
+                                onImportMidi = {
+                                    importMidiLauncher.launch(arrayOf("audio/midi", "audio/x-midi", "application/x-midi", "*/*"))
+                                },
+                                onImportMidiAsLayer = {
+                                    importMidiAsLayerLauncher.launch(arrayOf("audio/midi", "audio/x-midi", "application/x-midi", "*/*"))
+                                },
+                                onPaintCells = { cells, points ->
+                                    dispatchSession { paintCells(cells, points, brushType) }
+                                },
+                                onAdvanceFrameOnEdge = ::advanceFrameOnEdge,
+                                onSelectedRowChange = { row ->
+                                    dispatchSession { setSelectedRow(row) }
+                                },
+                                onDrawRowPreview = ::previewDrawRowNote,
+                                onCancelDrawPreview = ::cancelDrawRowPreview,
+                                onSelectLayer = ::selectLayer,
+                                onToggleLayerVisibility = ::toggleLayerVisibility,
+                                onAddLayer = ::addLayer,
+                                onDeleteLayer = ::deleteLayer,
+                                onReorderLayer = ::reorderLayer,
+                                onCopyLayer = ::copyLayer,
+                                onPasteLayerIntoActiveFrame = ::pasteCopiedLayerIntoActiveFrame,
+                                onSetStripMenuFrame = { stripMenuFrame = it },
+                                onSelectFrame = ::selectFrame,
+                                onAddFrame = ::addFrame,
+                                onAddFrameAt = ::addFrameAt,
+                                onCopyFrame = ::copyFrame,
+                                onHandleFrameBarPaste = ::handleFrameBarPaste,
+                                onPasteLayerAsNewFrame = { insertIdx ->
+                                    dispatchSession { pasteLayerAsNewFrame(insertIdx) }
+                                },
+                                onPasteLayerIntoFrame = { targetFrameIdx ->
+                                    dispatchSession { pasteLayerIntoFrame(targetFrameIdx) }
+                                },
+                                onClearPendingLayerPasteTarget = { pendingLayerPasteTarget = null },
+                                onSetConfirmDeleteFrame = { confirmDeleteFrame = it },
+                                onDeleteFrame = ::deleteFrame,
+                                onStartPlayback = { startPlayback() },
+                                onStopPlayback = ::stopPlayback,
+                                onResolveInstrumentName = ::instrumentLabel,
+                                onStrokeColorFor = ::strokeColorFor,
+                                onStatusMessage = { status = it }
+                            )
+                        )
                     }
                 }
             }
@@ -327,1273 +384,8 @@ class MainActivity : ComponentActivity() {
 
     private fun instrumentLabel(id: String): String = resolveOption(id)?.name ?: id
 
-    @OptIn(ExperimentalFoundationApi::class)
-    @Composable
-    private fun EditorScreen() {
-        val displayedPitch = midiForLine(selectedRow + 1, project.rootMidi, project.scale, project.rows)
-        var showLayerPanel by remember { mutableStateOf(false) }
-        var confirmDeleteLayerIndex by remember { mutableIntStateOf(-1) }
-        // Part C: 150 ms linear fade-in for newly committed Free-draw stroke blocks.
-        var fadeInCells by remember { mutableStateOf<Set<Int>>(emptySet()) }
-        var fadeInAlpha by remember { mutableFloatStateOf(1f) }
-        var fadeInGeneration by remember { mutableIntStateOf(0) }
-        LaunchedEffect(fadeInGeneration) {
-            if (fadeInGeneration == 0 || fadeInCells.isEmpty()) return@LaunchedEffect
-            val startNs = System.nanoTime()
-            while (true) {
-                val finished = withFrameNanos { nowNs ->
-                    val elapsedMs = ((nowNs - startNs) / 1_000_000L).coerceAtLeast(0L)
-                    fadeInAlpha = strokeFadeInAlpha(elapsedMs)
-                    elapsedMs >= STROKE_FADE_IN_DURATION_MS
-                }
-                if (finished) break
-            }
-            fadeInAlpha = 1f
-            fadeInCells = emptySet()
-        }
-        // Part A: Choreographer-driven continuous playhead position from the playback clock.
-        LaunchedEffect(isPlaying) {
-            if (!isPlaying) {
-                if (playColumn < 0) playheadStepPosition = -1f
-                return@LaunchedEffect
-            }
-            while (isPlaying) {
-                withFrameNanos { nowNs ->
-                    val current = audioState
-                    val idx = current.playStepIndex
-                    val durNs = current.playStepDurationNs
-                    if (idx in 0 until project.steps && durNs > 0L) {
-                        val elapsedMs = ((nowNs - current.playStepStartNs).coerceAtLeast(0L)) / 1_000_000.0
-                        val durMs = durNs / 1_000_000.0
-                        playheadStepPosition = continuousPlayheadStep(idx, elapsedMs, durMs, project.steps)
-                    }
-                }
-            }
-        }
-        val palette = LocalAppPalette.current
-        var rootOriginInWindow by remember { mutableStateOf(Offset.Zero) }
-        var layerButtonBounds by remember { mutableStateOf(Rect.Zero) }
-        BackHandler(enabled = showLayerPanel) {
-            showLayerPanel = false
-        }
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(palette.background)
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .onGloballyPositioned { rootOriginInWindow = it.positionInRoot() }
-        ) {
-            val rootMaxWidth = maxWidth
-            val rootMaxHeight = maxHeight
-            val compactWidth = rootMaxWidth < 320.dp
-            val horizontalPadding = if (compactWidth) 10.dp else 12.5.dp
-            val contentWidth = (maxWidth - horizontalPadding * 2).coerceAtLeast(240.dp)
-            val s = (contentWidth / 422.dp).coerceIn(0.70f, 1.05f)
-            val primaryButtonColors = ButtonDefaults.buttonColors(
-                containerColor = palette.primary,
-                contentColor = Color.White
-            )
-            val isLandscape = isLandscapeLayout(maxWidth.value, maxHeight.value)
-            val onCellsPaintedAction: (Set<Int>, List<Pair<Float, Float>>) -> Unit = { cells, points ->
-                dispatchSession { paintCells(cells, points, brushType) }
-            }
-            if (isLandscape) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        EditorGridSection(
-                            displayedPitch = displayedPitch,
-                            fadeInCells = fadeInCells,
-                            fadeInAlpha = fadeInAlpha,
-                            onClearFadeIn = {
-                                if (fadeInCells.isNotEmpty()) {
-                                    fadeInAlpha = 1f
-                                    fadeInCells = emptySet()
-                                }
-                            },
-                            onCellsPainted = onCellsPaintedAction,
-                            onAdvanceFrame = {
-                                fadeInCells = emptySet()
-                                advanceFrameOnEdge()
-                            },
-                            modifier = Modifier.fillMaxWidth().weight(1f),
-                            readoutHeight = 28.dp,
-                            showLayerPanel = showLayerPanel,
-                            onToggleLayerPanel = { showLayerPanel = !showLayerPanel },
-                            onLayerButtonPositioned = { bounds ->
-                                layerButtonBounds = bounds.translate(-rootOriginInWindow.x, -rootOriginInWindow.y)
-                            }
-                        )
-                        FrameStrip(s = 0.85f, stripHeight = 56.dp)
-                    }
-                    Column(
-                        modifier = Modifier
-                            .width(responsiveSideRailWidthDp(rootMaxWidth.value).dp)
-                            .fillMaxHeight()
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            "Untitled",
-                            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp),
-                            fontWeight = FontWeight.Medium,
-                            color = palette.textPrimary
-                        )
-                        TopControlsRow(
-                            s = 0.8f,
-                            primaryButtonColors = primaryButtonColors,
-                            compact = true,
-                            onOpenTempoPopup = { showTempoPopup = true },
-                            onOpenExportPopup = { exportPopup = true }
-                        )
-                        EditorToolbarRow(
-                            s = 0.8f,
-                            primaryButtonColors = primaryButtonColors,
-                            compact = true,
-                            loopPlayback = loopPlayback,
-                            onToggleLoop = {
-                                loopPlayback = !loopPlayback
-                                audioEngine.setLoop(loopPlayback)
-                            },
-                            onOpenPicker = { picker = it }
-                        )
-                        BottomRailRow(
-                            s = 0.8f,
-                            primaryButtonColors = primaryButtonColors,
-                            compact = true,
-                            onOpenLibrary = { libraryProjects = savedProjects(); showLibrary = true },
-                            onOpenSettings = { showSettings = true }
-                        )
-                    }
-                }
-            } else {
-                val sectionGap = responsiveSectionGapDp(maxWidth.value, maxHeight.value).dp
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = horizontalPadding, vertical = 0.dp)
-                ) {
-                    Text(
-                        "Untitled",
-                        modifier = Modifier.fillMaxWidth().height(40.dp).padding(top = 10.dp),
-                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp),
-                        fontWeight = FontWeight.Medium,
-                        color = palette.textPrimary
-                    )
-                    Spacer(Modifier.height(sectionGap))
-                    TopControlsRow(
-                        s = s,
-                        primaryButtonColors = primaryButtonColors,
-                        compact = false,
-                        onOpenTempoPopup = { showTempoPopup = true },
-                        onOpenExportPopup = { exportPopup = true }
-                    )
-                    Spacer(Modifier.height(sectionGap))
-                    EditorToolbarRow(
-                        s = s,
-                        primaryButtonColors = primaryButtonColors,
-                        compact = false,
-                        loopPlayback = loopPlayback,
-                        onToggleLoop = {
-                            loopPlayback = !loopPlayback
-                            audioEngine.setLoop(loopPlayback)
-                        },
-                        onOpenPicker = { picker = it }
-                    )
-                    Spacer(Modifier.height(sectionGap))
-                    EditorGridSection(
-                        displayedPitch = displayedPitch,
-                        fadeInCells = fadeInCells,
-                        fadeInAlpha = fadeInAlpha,
-                        onClearFadeIn = {
-                            if (fadeInCells.isNotEmpty()) {
-                                fadeInAlpha = 1f
-                                fadeInCells = emptySet()
-                            }
-                        },
-                        onCellsPainted = onCellsPaintedAction,
-                        onAdvanceFrame = {
-                            fadeInCells = emptySet()
-                            advanceFrameOnEdge()
-                        },
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                        readoutHeight = 28.dp,
-                        showLayerPanel = showLayerPanel,
-                        onToggleLayerPanel = { showLayerPanel = !showLayerPanel },
-                        onLayerButtonPositioned = { bounds ->
-                            layerButtonBounds = bounds.translate(-rootOriginInWindow.x, -rootOriginInWindow.y)
-                        }
-                    )
-                    Spacer(Modifier.height(sectionGap))
-                    FrameStrip(s)
-                    Spacer(Modifier.height(sectionGap))
-                    BottomRailRow(
-                        s = s,
-                        primaryButtonColors = primaryButtonColors,
-                        compact = false,
-                        onOpenLibrary = { libraryProjects = savedProjects(); showLibrary = true },
-                        onOpenSettings = { showSettings = true }
-                    )
-                }
-            }
-            if (showLayerPanel) {
-                val density = LocalDensity.current
-                val rootWidthPx = with(density) { maxWidth.toPx() }
-                val rootHeightPx = with(density) { maxHeight.toPx() }
-                val cardWidthPx = with(density) { 304.dp.toPx() }
-                val marginPx = with(density) { 8.dp.toPx() }
-                val gapPx = with(density) { 4.dp.toPx() }
-                val minCardHeightPx = with(density) { 220.dp.toPx() }
-                val desiredX = if (layerButtonBounds != Rect.Zero) layerButtonBounds.right - cardWidthPx else rootWidthPx - cardWidthPx - marginPx
-                val offsetX = desiredX.coerceIn(marginPx, (rootWidthPx - cardWidthPx - marginPx).coerceAtLeast(marginPx)).roundToInt()
-                val desiredY = if (layerButtonBounds != Rect.Zero) layerButtonBounds.bottom + gapPx else with(density) { 140.dp.toPx() }
-                val offsetY = desiredY.coerceIn(marginPx, (rootHeightPx - minCardHeightPx - marginPx).coerceAtLeast(marginPx)).roundToInt()
-                val frameObj = project.selectedFrameObj
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(layerButtonBounds) {
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                val inToggle = layerButtonBounds.contains(down.position)
-                                if (inToggle) {
-                                    val up = waitForUpOrCancellation()
-                                    down.consume()
-                                    if (up != null && layerButtonBounds.contains(up.position)) {
-                                        showLayerPanel = false
-                                    }
-                                } else {
-                                    down.consume()
-                                    waitForUpOrCancellation()?.consume()
-                                    showLayerPanel = false
-                                }
-                            }
-                        }
-                ) {
-                    LayerPanelPopup(
-                        layers = frameObj.layers,
-                        activeLayerIndex = frameObj.safeActiveLayerIndex,
-                        steps = project.steps,
-                        rows = project.rows,
-                        brushType = brushType,
-                        instrumentNameFor = { id -> resolveOption(id)?.name ?: id },
-                        strokeColorFor = { stroke -> strokeColorFor(stroke) },
-                        onSelectLayer = { idx -> selectLayer(idx) },
-                        onToggleVisible = { idx -> toggleLayerVisibility(idx) },
-                        onCopyLayer = { idx -> copyLayer(idx) },
-                        onRequestDelete = { confirmDeleteLayerIndex = it },
-                        onReorderLayer = { from, to -> reorderLayer(from, to) },
-                        onAddLayer = { addLayer() },
-                        onPasteLayer = { pasteCopiedLayerIntoActiveFrame() },
-                        hasCopiedLayer = sessionState.hasCopiedLayer,
-                        onImportMidiAsLayer = {
-                            showLayerPanel = false
-                            importMidiAsLayerLauncher.launch(arrayOf("audio/midi", "audio/x-midi", "application/x-midi", "*/*"))
-                        },
-                        onDismiss = { showLayerPanel = false },
-                        modifier = Modifier.offset { IntOffset(offsetX, offsetY) }
-                    )
-                }
-            }
-        picker?.let { kind ->
-            when (kind) {
-                "instrument" -> InstrumentPickerDialog(
-                    coreOptions = coreInstrumentOptions,
-                    additionalOptions = additionalInstrumentOptions,
-                    selected = project.selectedInstrument,
-                    onDismiss = { picker = null },
-                    onSelect = { id ->
-                        dispatchSession { setActiveLayerInstrument(id) }
-                        picker = null
-                    }
-                )
-                "key" -> PickerDialog("Key", musicalKeys.map { it.first to it.second.toString() }, project.rootMidi.toString(), { picker = null }) { root -> changeProject(project.copy(rootMidi = root.toInt())); picker = null }
-                "scale" -> PickerDialog("Musical Scale", musicalScales.map { it.label to it.id }, project.scale, { picker = null }) { scale -> changeProject(project.copy(scale = scale)); picker = null }
-            }
-        }
-        if (showSettings) {
-            SettingsPopup(
-                brushType = brushType,
-                brushSize = brushSize,
-                volume = volume,
-                darkMode = darkMode,
-                onBrushTypeChange = { brushType = it },
-                onBrushSizeChange = { brushSize = it },
-                onVolumeChange = { v ->
-                    volume = v
-                    audioEngine.setVolume(v)
-                },
-                onDarkModeChange = { enabled ->
-                    darkMode = enabled
-                    getSharedPreferences("opendrawmusic_prefs", MODE_PRIVATE)
-                        .edit()
-                        .putBoolean("dark_mode", enabled)
-                        .apply()
-                },
-                onImportSoundFont = {
-                    showSettings = false
-                    addSoundFontLauncher.launch(arrayOf("audio/*", "application/octet-stream", "*/*"))
-                },
-                onOpenSoundFontConfig = {
-                    showSettings = false
-                    showSoundFonts = true
-                },
-                onOpenInfo = {
-                    showSettings = false
-                    showHelp = true
-                },
-                onDismiss = { showSettings = false }
-            )
-        }
-        if (showTempoPopup) {
-            TempoPopup(
-                bpm = project.bpm,
-                onBpmChange = { nextBpm -> changeProject(project.copy(bpm = nextBpm)) },
-                onDismiss = { showTempoPopup = false }
-            )
-        }
-        if (exportPopup) {
-            ExportPopup(
-                onWav = { exportPopup = false; exportWav() },
-                onMidi = { exportPopup = false; exportMidi() },
-                onDismiss = { exportPopup = false }
-            )
-        }
-        if (confirmDeleteLayerIndex in project.selectedFrameObj.layers.indices && project.selectedFrameObj.layers.size > 1) {
-            val targetIdx = confirmDeleteLayerIndex
-            val targetLayer = project.selectedFrameObj.layers[targetIdx]
-            AlertDialog(
-                onDismissRequest = { confirmDeleteLayerIndex = -1 },
-                title = { Text("Delete ${targetLayer.name}?") },
-                text = { Text("Removes this layer and its notes from frame ${project.selectedFrame + 1}.") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        confirmDeleteLayerIndex = -1
-                        deleteLayer(targetIdx)
-                    }) { Text("Delete") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { confirmDeleteLayerIndex = -1 }) { Text("Cancel") }
-                }
-            )
-        }
-        if (showLibrary) {
-            LibraryDialog(
-                savedProjects = libraryProjects,
-                onDismiss = { showLibrary = false },
-                onImportMidi = {
-                    showLibrary = false
-                    importMidiLauncher.launch(arrayOf("audio/midi", "audio/x-midi", "application/x-midi", "*/*"))
-                },
-                onLoad = { selected ->
-                    loadProject(selected)
-                    showLibrary = false
-                    status = "Loaded ${selected.title}"
-                }
-            )
-        }
-        if (showSoundFonts) {
-            SoundFontDialog(
-                items = catalogSnapshot.configItems,
-                onDismiss = { showSoundFonts = false },
-                onDelete = { item -> deleteSoundFontConfigItem(item) }
-            )
-        }
-        if (showHelp) {
-            AlertDialog(
-                onDismissRequest = { showHelp = false },
-                title = { Text("Editor notes") },
-                text = {
-                    Text(
-                        "Grid: 32 steps by 48 pitch lines. The legacy 36-line range remains centered inside the 48-line grid. Single bundled SoundFont: GeneralUser GS v2.0.3 (merged bundle, personal use) loaded as core.sf2 with all its presets available; the 17 core instrument IDs are mapped to the same bank/program slots in GS. Extra user SoundFonts can still be added via the SoundFonts menu (stored privately in app storage)."
-                    )
-                },
-                confirmButton = { TextButton(onClick = { showHelp = false }) { Text("Close") } }
-            )
-        }
-        }
-    }
-
-    @Composable
-    private fun DropdownToolbarButton(
-        label: String,
-        modifier: Modifier = Modifier,
-        fontSize: androidx.compose.ui.unit.TextUnit = 16.sp,
-        onClick: () -> Unit
-    ) {
-        val palette = LocalAppPalette.current
-        val fontScale = LocalDensity.current.fontScale
-        val scaledFontSize = fontScaleClampedSp(fontSize.value, fontScale, minSp = 10.5f).sp
-        Button(
-            onClick = onClick,
-            modifier = modifier.height(40.dp),
-            shape = RoundedCornerShape(18.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = palette.primary,
-                contentColor = Color.White
-            ),
-            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-        ) {
-            Text(
-                label,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelMedium.copy(fontSize = scaledFontSize),
-                fontWeight = FontWeight.Medium
-            )
-        }
-    }
-
-    /**
-     * Per-instrument cell colour: each instrument's OWN stored colour from the original
-     * app's color map (Run 7 §3.7, verbatim - never re-hued). The 13 bank-120 kits carry
-     * the labelled PROPOSAL colour (reused from the matching bank-128 kit). Instruments
-     * with no original colour (user-added SoundFont presets - outside the original data)
-     * keep the pre-existing family palette. Shared by the grid and the frame-strip
-     * thumbnails so they always agree.
-     */
     private fun strokeColorFor(stroke: ProjectStroke): Color =
         Color(InstrumentPalette.parseColor(soundFontCatalog.strokeColorHex(stroke.instrument)))
-
-    /**
-     * Frame strip (§3.3): sits directly below the note grid. One thumbnail per frame in
-     * order with its frame number, purple border on the highlighted frame (the PLAYING
-     * frame during playback, otherwise the selected one), a purple + button after the
-     * last thumbnail, and a large purple Play button at the right end. The row scrolls
-     * horizontally (LazyRow) so 10+ frames never clip. Long-press (>= 500 ms, no
-     * movement - a swipe just scrolls) opens the "Delete frame" menu + confirm dialog.
-     * NO floating piano button (§3.3.7).
-     */
-    @OptIn(ExperimentalFoundationApi::class)
-    @Composable
-    private fun TopControlsRow(
-        s: Float,
-        primaryButtonColors: ButtonColors,
-        compact: Boolean,
-        onOpenTempoPopup: () -> Unit,
-        onOpenExportPopup: () -> Unit
-    ) {
-        val palette = LocalAppPalette.current
-        val rowHeight = if (compact) 48.dp else 56.dp
-        val corner = if (compact) 16.dp else 18.dp
-        val btnRadius = if (compact) 24.dp else 28.dp
-        val stepBtnSize = if (compact) 24.dp else (32f * s).dp
-        val stepBtnHeight = if (compact) 24.dp else 28.dp
-        val bpmTextSize = if (compact) 18.sp else (26f * s).coerceAtLeast(19f).sp
-        val actionTextSize = if (compact) 13.sp else (20f * s).coerceAtLeast(14f).sp
-        Row(
-            modifier = Modifier.fillMaxWidth().height(rowHeight),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = if (compact) Arrangement.spacedBy(6.dp) else Arrangement.SpaceBetween
-        ) {
-            Row(
-                modifier = (if (compact) Modifier.weight(1.35f) else Modifier.width((172f * s).dp))
-                    .height(rowHeight)
-                    .shadow(2.dp, RoundedCornerShape(corner), ambientColor = Color(0x1F1C1724), spotColor = Color(0x1F1C1724))
-                    .clip(RoundedCornerShape(corner))
-                    .background(palette.surface)
-                    .border(1.dp, palette.border, RoundedCornerShape(corner)),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Button(
-                    onClick = { changeProject(project.copy(bpm = (project.bpm - 5).coerceAtLeast(40))) },
-                    modifier = Modifier.padding(start = if (compact) 6.dp else (12f * s).dp).size(stepBtnSize, stepBtnHeight),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = primaryButtonColors,
-                    contentPadding = PaddingValues(0.dp)
-                ) { Text("\u2212", fontSize = if (compact) 15.sp else (20f * s).coerceAtLeast(16f).sp, fontWeight = FontWeight.Medium, color = Color.White) }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .combinedClickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {},
-                            onLongClick = onOpenTempoPopup
-                        )
-                        .semantics { contentDescription = "BPM ${project.bpm}" },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        "${project.bpm}",
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        style = MaterialTheme.typography.titleLarge.copy(fontSize = bpmTextSize),
-                        fontWeight = FontWeight.Medium,
-                        color = palette.textPrimary
-                    )
-                }
-                Button(
-                    onClick = { changeProject(project.copy(bpm = (project.bpm + 5).coerceAtMost(240))) },
-                    modifier = Modifier.padding(end = if (compact) 6.dp else (12f * s).dp).size(stepBtnSize, stepBtnHeight),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = primaryButtonColors,
-                    contentPadding = PaddingValues(0.dp)
-                ) { Text("+", fontSize = if (compact) 15.sp else (20f * s).coerceAtLeast(16f).sp, fontWeight = FontWeight.Medium, color = Color.White) }
-            }
-            Button(
-                onClick = { clearProject() },
-                modifier = (if (compact) Modifier.weight(0.75f) else Modifier.width((76f * s).dp)).height(rowHeight),
-                shape = RoundedCornerShape(btnRadius),
-                colors = primaryButtonColors,
-                contentPadding = PaddingValues(0.dp)
-            ) { Text("Clear", maxLines = 1, softWrap = false, fontSize = actionTextSize, fontWeight = FontWeight.Medium, color = Color.White) }
-            Button(
-                onClick = onOpenExportPopup,
-                modifier = (if (compact) Modifier.weight(1.05f) else Modifier.width((128f * s).dp)).height(rowHeight),
-                shape = RoundedCornerShape(btnRadius),
-                colors = primaryButtonColors,
-                contentPadding = PaddingValues(horizontal = if (compact) 8.dp else (12f * s).dp, vertical = 0.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else (6f * s).dp)
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_export_folder),
-                        contentDescription = null,
-                        modifier = Modifier.size(if (compact) 16.dp else (22f * s).coerceAtLeast(16f).dp)
-                    )
-                    Text("Export", maxLines = 1, softWrap = false, fontSize = actionTextSize, fontWeight = FontWeight.Medium, color = Color.White)
-                }
-            }
-        }
-    }
-
-    @Composable
-    private fun EditorToolbarRow(
-        s: Float,
-        primaryButtonColors: ButtonColors,
-        compact: Boolean,
-        loopPlayback: Boolean,
-        onToggleLoop: () -> Unit,
-        onOpenPicker: (String) -> Unit
-    ) {
-        val palette = LocalAppPalette.current
-        val toolButton: @Composable (Dp, Dp) -> Unit = { w, h ->
-            Button(
-                onClick = {
-                    val nextTool = if (project.selectedTool == "BRUSH") "ERASER" else "BRUSH"
-                    changeProject(project.copy(selectedTool = nextTool))
-                },
-                colors = primaryButtonColors,
-                modifier = Modifier.size(w, h),
-                shape = RoundedCornerShape(20.dp),
-                contentPadding = PaddingValues(0.dp)
-            ) {
-                Image(
-                    painterResource(if (project.selectedTool == "ERASER") R.drawable.ic_eraser else R.drawable.ic_pencil),
-                    contentDescription = if (project.selectedTool == "ERASER") "Eraser" else "Pencil",
-                    modifier = Modifier.size(if (compact) 16.dp else (20f * s).coerceAtLeast(16f).dp),
-                    colorFilter = ColorFilter.tint(Color.White)
-                )
-            }
-        }
-        val loopButton: @Composable (Dp, Dp) -> Unit = { w, h ->
-            Button(
-                onClick = onToggleLoop,
-                modifier = Modifier.size(w, h),
-                shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (loopPlayback) palette.primary else palette.secondaryContainer,
-                    contentColor = if (loopPlayback) Color.White else palette.onSecondaryContainer
-                ),
-                contentPadding = PaddingValues(0.dp)
-            ) {
-                Image(
-                    painterResource(if (loopPlayback) R.drawable.ic_loop_on else R.drawable.ic_loop_off),
-                    contentDescription = if (loopPlayback) "Loop on" else "Loop off",
-                    modifier = Modifier.size(if (compact) 16.dp else (20f * s).coerceAtLeast(16f).dp),
-                    colorFilter = if (!loopPlayback && palette.isDark) ColorFilter.tint(palette.onSecondaryContainer) else null
-                )
-            }
-        }
-        if (compact) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(palette.surface)
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    toolButton(40.dp, 36.dp)
-                    loopButton(48.dp, 34.dp)
-                    DropdownToolbarButton("Instrument", Modifier.weight(1f), 13.sp) { onOpenPicker("instrument") }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(palette.surface)
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    DropdownToolbarButton("C", Modifier.weight(0.45f), 13.sp) { onOpenPicker("key") }
-                    DropdownToolbarButton("Musical Scale", Modifier.weight(1f), 13.sp) { onOpenPicker("scale") }
-                }
-            }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(palette.surface)
-                    .padding(horizontal = (4f * s).dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy((5f * s).dp)
-            ) {
-                toolButton((44f * s).dp, 40.dp)
-                loopButton((56f * s).dp, 36.dp)
-                DropdownToolbarButton("Instrument", Modifier.weight(111f), (16f * s).coerceAtLeast(12f).sp) { onOpenPicker("instrument") }
-                DropdownToolbarButton("C", Modifier.weight(59f), (16f * s).coerceAtLeast(12f).sp) { onOpenPicker("key") }
-                DropdownToolbarButton("Musical Scale", Modifier.weight(132f), (16f * s).coerceAtLeast(12f).sp) { onOpenPicker("scale") }
-            }
-        }
-    }
-
-    @Composable
-    private fun EditorGridSection(
-        displayedPitch: Int?,
-        fadeInCells: Set<Int>,
-        fadeInAlpha: Float,
-        onClearFadeIn: () -> Unit,
-        onCellsPainted: (Set<Int>, List<Pair<Float, Float>>) -> Unit,
-        onAdvanceFrame: () -> Unit,
-        modifier: Modifier = Modifier,
-        readoutHeight: Dp = 28.dp,
-        showLayerPanel: Boolean = false,
-        onToggleLayerPanel: () -> Unit = {},
-        onLayerButtonPositioned: (Rect) -> Unit = {}
-    ) {
-        val palette = LocalAppPalette.current
-        val currentFrameObj = project.selectedFrameObj
-        val currentLayers = currentFrameObj.layers
-        val activeLayerIdx = currentFrameObj.safeActiveLayerIndex
-        Column(modifier = modifier) {
-            Row(
-                modifier = Modifier.fillMaxWidth().height(readoutHeight.coerceAtLeast(28.dp)),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    if (displayedPitch == null) "Line ${selectedRow + 1}: Unknown" else "Line ${selectedRow + 1}: ${midiNoteName(displayedPitch)}",
-                    modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp),
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = 0.25.sp,
-                        color = palette.textPrimary
-                    ),
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Box {
-                    Box(
-                        modifier = Modifier
-                            .height(26.dp)
-                            .widthIn(min = 96.dp, max = 148.dp)
-                            .onGloballyPositioned { onLayerButtonPositioned(it.boundsInRoot()) }
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                if (showLayerPanel) palette.selectedItemBg
-                                else if (palette.isDark) palette.surface
-                                else Color(0xFFF3EDF7)
-                            )
-                            .border(
-                                width = if (showLayerPanel) 1.5.dp else 1.dp,
-                                color = if (showLayerPanel) palette.primary else palette.border,
-                                shape = RoundedCornerShape(10.dp)
-                            )
-                            .clickable(onClick = onToggleLayerPanel)
-                            .padding(horizontal = 10.dp)
-                            .semantics { contentDescription = "Layer ${activeLayerIdx + 1} of ${currentLayers.size}" },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            layerToggleLabel(activeLayerIdx, currentLayers.size, showLayerPanel),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = palette.primaryText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-            val displayedFrame = displayedFrameIndex(
-                selectedFrame = project.selectedFrame,
-                frameCount = project.frames.size,
-                isPlaying = isPlaying,
-                playbackFrame = playbackFrame
-            )
-            var currentGridFrame by remember { mutableIntStateOf(displayedFrame) }
-            var outgoingGridFrame by remember { mutableIntStateOf(-1) }
-            var crossfadeOutgoingAlpha by remember { mutableFloatStateOf(0f) }
-            var crossfadeIncomingAlpha by remember { mutableFloatStateOf(1f) }
-            LaunchedEffect(displayedFrame) {
-                if (displayedFrame == currentGridFrame) return@LaunchedEffect
-                outgoingGridFrame = currentGridFrame
-                currentGridFrame = displayedFrame
-                crossfadeOutgoingAlpha = 1f
-                crossfadeIncomingAlpha = 0f
-                val startNs = System.nanoTime()
-                while (true) {
-                    val finished = withFrameNanos { nowNs ->
-                        val elapsedMs = ((nowNs - startNs) / 1_000_000L).coerceAtLeast(0L)
-                        val (outA, inA) = frameCrossfadeAlphas(elapsedMs)
-                        crossfadeOutgoingAlpha = outA
-                        crossfadeIncomingAlpha = inA
-                        elapsedMs >= FRAME_CROSSFADE_DURATION_MS
-                    }
-                    if (finished) break
-                }
-                outgoingGridFrame = -1
-                crossfadeOutgoingAlpha = 0f
-                crossfadeIncomingAlpha = 1f
-            }
-            val displayedFrameObj = project.frames.getOrElse(displayedFrame) { ProjectFrame() }
-            val outgoingStrokes = if (outgoingGridFrame in project.frames.indices && crossfadeOutgoingAlpha > 0f) {
-                project.frames[outgoingGridFrame].strokes
-            } else {
-                emptyList()
-            }
-            GridCanvas(
-                state = GridCanvasState(
-                    project = project,
-                    displayedFrame = displayedFrameObj,
-                    isPlaying = audioState.isPlaying || audioState.isPlaybackAudioActive || audioState.isOfflineSynthRenderActive,
-                    outgoingStrokes = outgoingStrokes,
-                    outgoingAlpha = crossfadeOutgoingAlpha,
-                    incomingAlpha = crossfadeIncomingAlpha,
-                    fadeInCells = fadeInCells,
-                    fadeInAlpha = fadeInAlpha,
-                    playheadStep = if (playheadStepPosition >= 0f) playheadStepPosition else playColumn.toFloat(),
-                    instrumentOptions = instrumentOptions,
-                    brushType = brushType,
-                    brushSize = brushSize
-                ),
-                callbacks = GridCanvasCallbacks(
-                    onStrokeStart = onClearFadeIn,
-                    onCellsPainted = onCellsPainted,
-                    onAdvanceFrame = onAdvanceFrame,
-                    onSelectedRowChange = { row -> dispatchSession { setSelectedRow(row) } },
-                    onDrawRowPreview = { hit ->
-                        previewDrawRowNote(hit, displayedFrameObj.activeLayer.instrument)
-                    },
-                    onCancelDrawPreview = ::cancelDrawRowPreview
-                ),
-                strokeColorFor = ::strokeColorFor,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .clip(RoundedCornerShape(14.dp))
-            )
-        }
-    }
-
-    @Composable
-    private fun BottomRailRow(
-        s: Float,
-        primaryButtonColors: ButtonColors,
-        compact: Boolean,
-        onOpenLibrary: () -> Unit,
-        onOpenSettings: () -> Unit
-    ) {
-        val palette = LocalAppPalette.current
-        val undoButton: @Composable (Modifier, Dp) -> Unit = { mod, h ->
-            Button(
-                onClick = { undo() },
-                enabled = sessionState.canUndo,
-                colors = primaryButtonColors,
-                modifier = mod.height(h),
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(0.dp)
-            ) { Image(painterResource(R.drawable.ic_undo), null, Modifier.size(if (compact) 18.dp else 20.dp), colorFilter = ColorFilter.tint(Color.White)) }
-        }
-        val redoButton: @Composable (Modifier, Dp) -> Unit = { mod, h ->
-            Button(
-                onClick = { redo() },
-                enabled = sessionState.canRedo,
-                colors = primaryButtonColors,
-                modifier = mod.height(h),
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(0.dp)
-            ) { Image(painterResource(R.drawable.ic_redo), null, Modifier.size(if (compact) 18.dp else 20.dp), colorFilter = ColorFilter.tint(Color.White)) }
-        }
-        val saveButton: @Composable (Modifier, Dp, TextStyle) -> Unit = { mod, h, style ->
-            Button(
-                onClick = { saveProject() },
-                colors = primaryButtonColors,
-                modifier = mod.height(h),
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = if (compact) 6.dp else (8f * s).dp)
-            ) {
-                Text(
-                    "Save to library",
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    style = style,
-                    color = Color.White
-                )
-            }
-        }
-        val libraryButton: @Composable (Modifier, Dp, TextStyle) -> Unit = { mod, h, style ->
-            Button(
-                onClick = onOpenLibrary,
-                colors = primaryButtonColors,
-                modifier = mod.height(h),
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = if (compact) 6.dp else (8f * s).dp)
-            ) {
-                Text(
-                    "Library",
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    style = style,
-                    color = Color.White
-                )
-            }
-        }
-        val settingsButton: @Composable (Modifier, Dp) -> Unit = { mod, h ->
-            Button(
-                onClick = onOpenSettings,
-                modifier = mod.height(h),
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(0.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = palette.secondaryContainer,
-                    contentColor = palette.onSecondaryContainer
-                )
-            ) {
-                Image(
-                    painterResource(R.drawable.ic_settings),
-                    null,
-                    Modifier.size(if (compact) 19.dp else 22.dp),
-                    colorFilter = if (palette.isDark) ColorFilter.tint(palette.onSecondaryContainer) else null
-                )
-            }
-        }
-        if (compact) {
-            val labelStyle = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(palette.surface)
-                        .padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    undoButton(Modifier.weight(1f), 44.dp)
-                    redoButton(Modifier.weight(1f), 44.dp)
-                    settingsButton(Modifier.weight(1f), 44.dp)
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(palette.surface)
-                        .padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    saveButton(Modifier.weight(1.55f), 44.dp, labelStyle)
-                    libraryButton(Modifier.weight(1f), 44.dp, labelStyle)
-                }
-            }
-        } else {
-            val fontScale = LocalDensity.current.fontScale
-            val labelStyle = MaterialTheme.typography.labelLarge.copy(
-                fontSize = fontScaleClampedSp((18f * s).coerceAtLeast(13f), fontScale, minSp = 11f).sp,
-                fontWeight = FontWeight.Medium
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(74.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(palette.surface)
-                    .padding(horizontal = (4f * s).dp),
-                horizontalArrangement = Arrangement.spacedBy((6f * s).dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                undoButton(Modifier.weight(44f), 56.dp)
-                redoButton(Modifier.weight(44f), 56.dp)
-                saveButton(Modifier.weight(140f), 56.dp, labelStyle)
-                libraryButton(Modifier.weight(82f), 56.dp, labelStyle)
-                settingsButton(Modifier.weight(80f), 56.dp)
-            }
-        }
-    }
-
-    @OptIn(ExperimentalFoundationApi::class)
-    @Composable
-    private fun FrameStrip(s: Float = 1f, stripHeight: Dp = 70.dp) {
-        val palette = LocalAppPalette.current
-        val highlight = displayedFrameIndex(
-            selectedFrame = project.selectedFrame,
-            frameCount = project.frames.size,
-            isPlaying = isPlaying,
-            playbackFrame = playbackFrame
-        )
-        val canDelete = project.frames.size > 1
-        val corner = if (stripHeight < 64.dp) 14.dp else 18.dp
-        val iconSize = if (stripHeight < 64.dp) 22.dp else (32f * s).coerceAtLeast(24f).dp
-        Row(
-            modifier = Modifier.fillMaxWidth().height(stripHeight),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy((8f * s).dp)
-        ) {
-            LazyRow(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(stripHeight)
-                    .clip(RoundedCornerShape(corner))
-                    .background(palette.surface)
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(project.frames.size) { index ->
-                    FrameThumbnail(
-                        number = index + 1,
-                        strokes = project.frames[index].strokes,
-                        highlighted = index == highlight,
-                        canDelete = canDelete,
-                        hasCopiedFrame = sessionState.hasCopiedContent,
-                        menuExpanded = stripMenuFrame == index,
-                        onMenuExpand = { stripMenuFrame = index },
-                        onMenuDismiss = { stripMenuFrame = -1 },
-                        onClick = { selectFrame(index) },
-                        onAddBefore = {
-                            stripMenuFrame = -1
-                            addFrameAt(index)
-                        },
-                        onAddAfter = {
-                            stripMenuFrame = -1
-                            addFrameAt(index + 1)
-                        },
-                        onCopyClick = {
-                            stripMenuFrame = -1
-                            copyFrame(index)
-                        },
-                        onPasteBefore = {
-                            stripMenuFrame = -1
-                            handleFrameBarPaste(targetFrameIndex = index, insertIndex = index)
-                        },
-                        onPasteAfter = {
-                            stripMenuFrame = -1
-                            handleFrameBarPaste(targetFrameIndex = index, insertIndex = index + 1)
-                        },
-                        onDeleteClick = {
-                            stripMenuFrame = -1
-                            confirmDeleteFrame = index
-                        }
-                    )
-                }
-                item(key = "empty-frame-slot") {
-                    Box(
-                        modifier = Modifier
-                            .width(88.dp)
-                            .height((stripHeight - 8.dp).coerceAtLeast(40.dp))
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (palette.isDark) palette.surface else palette.background)
-                            .border(1.dp, palette.border, RoundedCornerShape(8.dp))
-                    )
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .width((78f * s).coerceAtLeast(50f).dp)
-                    .height(stripHeight)
-                    .clip(RoundedCornerShape(corner))
-                    .background(palette.primary)
-                    .semantics { contentDescription = "Add frame" }
-                    .clickable { addFrame() },
-                contentAlignment = Alignment.Center
-            ) {
-                Image(painterResource(R.drawable.ic_add_layer), null, Modifier.size(iconSize))
-            }
-            Box(
-                modifier = Modifier
-                    .width((70f * s).coerceAtLeast(50f).dp)
-                    .height(stripHeight)
-                    .clip(RoundedCornerShape(corner))
-                    .background(palette.primary)
-                    .semantics { contentDescription = if (isPlaying) "Stop" else "Play" }
-                    .clickable { if (isPlaying) stopPlayback() else startPlayback() },
-                contentAlignment = Alignment.Center
-            ) {
-                Image(painterResource(R.drawable.ic_play), null, Modifier.size(iconSize))
-            }
-        }
-        pendingLayerPasteTarget?.let { (targetFrameIdx, insertIdx) ->
-            val copiedName = sessionState.copiedLayerName
-            if (sessionState.hasCopiedLayer && copiedName != null) {
-                AlertDialog(
-                    onDismissRequest = { pendingLayerPasteTarget = null },
-                    title = { Text("Paste copied layer") },
-                    text = { Text("Choose how to paste \"$copiedName\":") },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            pendingLayerPasteTarget = null
-                            dispatchSession { pasteLayerAsNewFrame(insertIdx) }
-                        }) { Text("Paste as New Frame") }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = {
-                            pendingLayerPasteTarget = null
-                            dispatchSession { pasteLayerIntoFrame(targetFrameIdx) }
-                        }) { Text("Paste as Layer") }
-                    }
-                )
-            } else {
-                pendingLayerPasteTarget = null
-            }
-        }
-        if (confirmDeleteFrame in project.frames.indices) {
-            val target = confirmDeleteFrame
-            AlertDialog(
-                onDismissRequest = { confirmDeleteFrame = -1 },
-                title = { Text("Delete frame ${target + 1}?") },
-                text = { Text("Removes this frame and its notes. Deleting cannot be undone.") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        confirmDeleteFrame = -1
-                        deleteFrame(target)
-                    }) { Text("Delete frame") }
-                },
-                dismissButton = { TextButton(onClick = { confirmDeleteFrame = -1 }) { Text("Cancel") } }
-            )
-        }
-    }
-
-    @OptIn(ExperimentalFoundationApi::class)
-    @Composable
-    private fun FrameThumbnail(
-        number: Int,
-        strokes: List<ProjectStroke>,
-        highlighted: Boolean,
-        canDelete: Boolean,
-        hasCopiedFrame: Boolean,
-        menuExpanded: Boolean,
-        onMenuExpand: () -> Unit,
-        onMenuDismiss: () -> Unit,
-        onClick: () -> Unit,
-        onAddBefore: () -> Unit,
-        onAddAfter: () -> Unit,
-        onCopyClick: () -> Unit,
-        onPasteBefore: () -> Unit,
-        onPasteAfter: () -> Unit,
-        onDeleteClick: () -> Unit
-    ) {
-        val palette = LocalAppPalette.current
-        Box {
-            Box(
-                modifier = Modifier
-                    .width(88.dp)
-                    .height(62.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .border(
-                        width = if (highlighted) 2.dp else 1.dp,
-                        color = if (highlighted) palette.primary else palette.border,
-                        shape = RoundedCornerShape(8.dp)
-                    )
-                    .background(if (palette.isDark) palette.surface else palette.background)
-                    .semantics { contentDescription = "Frame $number" }
-                    .combinedClickable(
-                        onClick = onClick,
-                        onLongClickLabel = "Frame actions",
-                        onLongClick = onMenuExpand
-                    )
-            ) {
-                Canvas(
-                    modifier = Modifier
-                        .padding(start = 4.dp, top = 5.dp)
-                        .width(76.dp)
-                        .height(40.161.dp)
-                        .background(palette.gridBackground)
-                ) {
-                    val cellW = size.width / project.steps
-                    val cellH = size.height / project.rows
-                    strokes.forEach { stroke ->
-                        if (brushType == BrushType.FREE_DRAW) {
-                            drawFreeDrawStroke(
-                                stroke,
-                                strokeWidth = 2f,
-                                strokeColorFor = ::strokeColorFor,
-                                steps = project.steps,
-                                rows = project.rows
-                            )
-                        } else {
-                            val color = strokeColorFor(stroke)
-                            stroke.cells.forEach { cell ->
-                                val line = cell / project.steps
-                                val step = cell % project.steps
-                                if (line in 0 until project.rows && step in 0 until project.steps) {
-                                    drawRect(
-                                        color,
-                                        topLeft = Offset(step * cellW, line * cellH),
-                                        size = Size(cellW.coerceAtLeast(1f), cellH.coerceAtLeast(1f))
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    drawGridLines(palette, accentBeats = false, steps = project.steps, rows = project.rows)
-                }
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 0.dp, bottom = 6.dp)
-                        .size(width = 26.dp, height = 18.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(if (highlighted) palette.primary else palette.secondaryContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        "$number",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (highlighted) Color.White else (if (palette.isDark) palette.onSecondaryContainer else palette.textPrimary)
-                    )
-                }
-            }
-            if (menuExpanded) {
-                Popup(
-                    alignment = Alignment.TopCenter,
-                    offset = IntOffset(0, -170),
-                    onDismissRequest = onMenuDismiss,
-                    properties = PopupProperties(focusable = true)
-                ) {
-                    Surface(
-                        modifier = Modifier.widthIn(
-                            max = (LocalConfiguration.current.screenWidthDp - 16).coerceAtLeast(220).dp
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (palette.isDark) palette.surface else palette.background,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, palette.border),
-                        shadowElevation = 6.dp
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (hasCopiedFrame) {
-                                FrameMenuAction(
-                                    label = "Paste",
-                                    iconRes = R.drawable.ic_paste_left,
-                                    contentDesc = "Paste before",
-                                    onClick = onPasteBefore
-                                )
-                            }
-                            FrameMenuAction(
-                                label = "Add",
-                                iconRes = R.drawable.ic_add_left,
-                                contentDesc = "Add before",
-                                onClick = onAddBefore
-                            )
-                            FrameMenuAction(
-                                label = "Copy",
-                                iconRes = R.drawable.ic_copy,
-                                contentDesc = "Copy frame",
-                                onClick = onCopyClick
-                            )
-                            FrameMenuAction(
-                                label = "Delete",
-                                iconRes = R.drawable.ic_trash_red,
-                                contentDesc = "Delete frame",
-                                textColor = palette.dangerText,
-                                tintIcon = false,
-                                enabled = canDelete,
-                                onClick = onDeleteClick
-                            )
-                            FrameMenuAction(
-                                label = "Add",
-                                iconRes = R.drawable.ic_add_right,
-                                contentDesc = "Add after",
-                                onClick = onAddAfter
-                            )
-                            if (hasCopiedFrame) {
-                                FrameMenuAction(
-                                    label = "Paste",
-                                    iconRes = R.drawable.ic_paste_right,
-                                    contentDesc = "Paste after",
-                                    onClick = onPasteAfter
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    @Composable
-    private fun FrameMenuAction(
-        label: String,
-        iconRes: Int,
-        contentDesc: String,
-        textColor: Color = LocalAppPalette.current.textPrimary,
-        tintIcon: Boolean = true,
-        enabled: Boolean = true,
-        onClick: () -> Unit
-    ) {
-        Column(
-            modifier = Modifier
-                .width(50.dp)
-                .height(48.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .alpha(if (enabled) 1f else 0.38f)
-                .clickable(enabled = enabled, onClick = onClick)
-                .semantics { contentDescription = contentDesc },
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Image(
-                painter = painterResource(iconRes),
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                colorFilter = if (tintIcon) ColorFilter.tint(textColor) else null
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = label,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                color = textColor,
-                maxLines = 1,
-                softWrap = false
-            )
-        }
-    }
 
     private fun addUserSoundFont(uri: Uri) {
         try {
@@ -1764,24 +556,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun saveProject() {
-        val directory = File(filesDir, "projects")
-        if (!directory.exists() && !directory.mkdirs()) { status = "Error: Could not create project storage"; return }
-        val safeId = project.id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(64).ifBlank { "project-${System.currentTimeMillis()}" }
-        try {
-            File(directory, "$safeId.json").writeText(project.toJson())
-            status = "Saved privately in app storage"
-        } catch (error: IOException) {
-            status = "Save failed: ${error.message ?: "storage error"}"
-        }
+        projectStorage.saveProject(project)
+            .onSuccess { status = it }
+            .onFailure { error ->
+                status = if (error.message == "Could not create project storage") {
+                    "Error: Could not create project storage"
+                } else {
+                    "Save failed: ${error.message ?: "storage error"}"
+                }
+            }
     }
 
-    private fun savedProjects(): List<MusicProject> {
-        val directory = File(filesDir, "projects")
-        val files = directory.listFiles { file -> file.isFile && file.extension.equals("json", ignoreCase = true) } ?: return emptyList()
-        return files.sortedByDescending { it.lastModified() }.mapNotNull { file ->
-            try { MusicProject.fromJson(file.readText()) } catch (_: Exception) { null }
-        }
-    }
+    private fun savedProjects(): List<MusicProject> = projectStorage.savedProjects()
 
     /**
      * Plays the frame sequence (§3.2): starts at [fromFrame] (default: the selected
@@ -1807,27 +593,23 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun exportMidi() {
-        try {
-            val bytes = MidiExporter.export(project) { id -> resolveBankProgram(id) }
-            pendingExport = bytes
-            status = "Choose a location for the MIDI file (${project.frames.size} frames, ${project.steps * project.frames.size} steps)"
-            createExport.launch("${project.title.sanitizedFileName()}.mid")
-        } catch (error: IllegalArgumentException) {
-            status = "MIDI export failed: ${error.message ?: "unsupported project"}"
-        }
+        projectStorage.prepareMidiExport(project) { id -> resolveBankProgram(id) }
+            .onSuccess { prepared ->
+                pendingExport = prepared.bytes
+                status = prepared.statusMessage
+                createExport.launch(prepared.suggestedFileName)
+            }
+            .onFailure { error ->
+                status = "MIDI export failed: ${error.message ?: "unsupported project"}"
+            }
     }
 
     private fun writeExport(uri: Uri) {
         val bytes = pendingExport ?: run { status = "Export failed: no pending output"; return }
-        try {
-            val output = contentResolver.openOutputStream(uri) ?: run { status = "Export failed: destination could not be opened"; return }
-            output.use { it.write(bytes) }
-            status = "Export complete (${bytes.size} bytes)"
-        } catch (error: IOException) {
-            status = "Export failed: ${error.message ?: "I/O error"}"
-        } finally {
-            pendingExport = null
-        }
+        projectStorage.writeExport(uri.toString(), bytes)
+            .onSuccess { status = it }
+            .onFailure { error -> status = "Export failed: ${error.message ?: "I/O error"}" }
+        pendingExport = null
     }
 
     private fun createAudioTrack(bufferSize: Int): AudioTrack {
@@ -1840,48 +622,39 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun importProject(uri: Uri) {
-        try {
-            val json = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: run { status = "Import failed: file could not be opened"; return }
-            val imported = MusicProject.fromJson(json).copy(id = "import-${System.currentTimeMillis()}")
-            dispatchSession { loadProject(imported, status = "Imported ${imported.title}") }
-        } catch (error: IOException) {
-            status = "Import failed: ${error.message ?: "I/O error"}"
-        } catch (error: JSONException) {
-            status = "Import failed: invalid project JSON (${error.message ?: "parse error"})"
-        }
+        projectStorage.importProjectJson(uri.toString())
+            .onSuccess { imported ->
+                dispatchSession { loadProject(imported, status = "Imported ${imported.title}") }
+            }
+            .onFailure { error ->
+                status = when (error) {
+                    is IllegalArgumentException -> "Import failed: ${error.message ?: "parse error"}"
+                    else -> "Import failed: ${error.message ?: "I/O error"}"
+                }
+            }
     }
 
     private fun importMidiFromUri(uri: Uri) {
-        try {
-            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: run { status = "MIDI import failed: file could not be opened"; return }
-            val rawName = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.')?.trim().orEmpty()
-            val title = rawName.ifBlank { "Imported MIDI" }
-            val result = MidiImporter.import(bytes, title = title, instrumentOptions = instrumentOptions)
-            loadProject(result.project)
-            status = if (result.skippedNotes > 0) {
-                "Imported ${result.importedNotes} notes (${result.skippedNotes} out of range skipped)"
-            } else {
-                "Imported ${result.importedNotes} notes (${result.project.frames.size} frames)"
+        val rawName = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.')?.trim().orEmpty()
+        val title = rawName.ifBlank { "Imported MIDI" }
+        projectStorage.importMidiProject(uri.toString(), title, instrumentOptions)
+            .onSuccess { result ->
+                loadProject(result.project)
+                status = if (result.skippedNotes > 0) {
+                    "Imported ${result.importedNotes} notes (${result.skippedNotes} out of range skipped)"
+                } else {
+                    "Imported ${result.importedNotes} notes (${result.project.frames.size} frames)"
+                }
             }
-        } catch (error: IOException) {
-            status = "MIDI import failed: ${error.message ?: "I/O error"}"
-        } catch (error: IllegalArgumentException) {
-            status = "MIDI import failed: ${error.message ?: "invalid MIDI file"}"
-        }
+            .onFailure { error ->
+                status = "MIDI import failed: ${error.message ?: "I/O error"}"
+            }
     }
 
     private fun importMidiAsLayerFromUri(uri: Uri) {
-        try {
-            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: run { status = "MIDI layer import failed: file could not be opened"; return }
-            val result = MidiImporter.importAsLayers(bytes, project = project, instrumentOptions = instrumentOptions)
-            dispatchSession { importMidiAsLayers(result) }
-        } catch (error: IOException) {
-            status = "MIDI layer import failed: ${error.message ?: "I/O error"}"
-        } catch (error: IllegalArgumentException) {
-            status = "MIDI layer import failed: ${error.message ?: "invalid MIDI file"}"
-        }
+        projectStorage.importMidiAsLayers(uri.toString(), project, instrumentOptions)
+            .onSuccess { result -> dispatchSession { importMidiAsLayers(result) } }
+            .onFailure { error -> status = "MIDI layer import failed: ${error.message ?: "I/O error"}" }
     }
 
     private fun copyAsset(name: String, force: Boolean = false): String {
@@ -1892,7 +665,4 @@ class MainActivity : ComponentActivity() {
         }
         return target.absolutePath
     }
-
-    private fun String.sanitizedFileName(): String =
-        filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(40).ifBlank { "project" }
 }
