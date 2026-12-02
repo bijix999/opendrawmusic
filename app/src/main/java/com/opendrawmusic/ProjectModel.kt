@@ -5,7 +5,6 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.util.UUID
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 const val TEMPO_SLIDER_MIN_BPM = 60
@@ -93,70 +92,6 @@ fun playheadXForStep(continuousStep: Float, gridWidth: Float, maxSteps: Int = DE
     if (continuousStep < 0f || maxSteps <= 0) return -1f
     return continuousStep * (gridWidth / maxSteps.toFloat())
 }
-
-fun squareCellSize(canvasWidth: Float, steps: Int): Float =
-    canvasWidth.coerceAtLeast(0f) / steps.coerceAtLeast(1).toFloat()
-
-fun clampedVerticalScrollOffset(offsetPx: Float, totalGridHeightPx: Float, viewportHeightPx: Float): Float {
-    val maxOffset = (totalGridHeightPx - viewportHeightPx).coerceAtLeast(0f)
-    return offsetPx.coerceIn(0f, maxOffset)
-}
-
-fun hitTestGridRow(viewportY: Float, verticalScrollOffsetPx: Float, cellSizePx: Float, rows: Int): Int {
-    val safeCellSize = cellSizePx.coerceAtLeast(1f)
-    return (((viewportY + verticalScrollOffsetPx) / safeCellSize).toInt())
-        .coerceIn(0, rows.coerceAtLeast(1) - 1)
-}
-
-data class GridNoteHit(val row: Int, val midiNote: Int?)
-
-fun gridNoteAtViewportY(
-    viewportY: Float,
-    verticalScrollOffsetPx: Float,
-    cellSizePx: Float,
-    rows: Int,
-    rootMidi: Int,
-    scaleId: String
-): GridNoteHit {
-    val row = hitTestGridRow(viewportY, verticalScrollOffsetPx, cellSizePx, rows)
-    return GridNoteHit(row, midiForLine(row + 1, rootMidi, scaleId, rows))
-}
-
-class DrawRowPreviewTracker {
-    var lastTriggeredRow: Int = -1
-        private set
-
-    fun rowsToTrigger(row: Int, rows: Int, maxRowsPerEvent: Int = 8): List<Int> {
-        if (row !in 0 until rows || maxRowsPerEvent <= 0) return emptyList()
-        if (lastTriggeredRow < 0) {
-            lastTriggeredRow = row
-            return listOf(row)
-        }
-        val distance = abs(row - lastTriggeredRow)
-        if (distance == 0) return emptyList()
-
-        val direction = if (row > lastTriggeredRow) 1 else -1
-        val count = minOf(distance, maxRowsPerEvent)
-        return List(count) { index ->
-            lastTriggeredRow + direction * (index + 1)
-        }.also { triggeredRows ->
-            lastTriggeredRow = triggeredRows.last()
-        }
-    }
-
-    fun reset() {
-        lastTriggeredRow = -1
-    }
-}
-
-fun canActivateDrawRowPreview(
-    selectedTool: String,
-    isPlaying: Boolean,
-    isTwoFingerPan: Boolean,
-    isScrollbarDrag: Boolean = false,
-    isMouseWheelScroll: Boolean = false
-): Boolean =
-    selectedTool == "BRUSH" && !isPlaying && !isTwoFingerPan && !isScrollbarDrag && !isMouseWheelScroll
 
 /** Linear 200 ms frame crossfade alphas: (outgoingAlpha, incomingAlpha). */
 fun frameCrossfadeAlphas(elapsedMs: Long, durationMs: Long = FRAME_CROSSFADE_DURATION_MS): Pair<Float, Float> {

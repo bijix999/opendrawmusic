@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -30,7 +28,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class GridCanvasState(
     val project: MusicProject,
@@ -76,20 +73,39 @@ internal fun GridCanvas(
     val instrumentOptions = state.instrumentOptions
     val brushType = state.brushType
     val brushSize = state.brushSize
-    var liveCells by remember { mutableStateOf<Set<Int>>(emptySet()) }
-    var livePath by remember { mutableStateOf<List<Offset>>(emptyList()) }
     val currentOnStrokeStart by rememberUpdatedState(callbacks.onStrokeStart)
-    val currentOnLiveChange by rememberUpdatedState<(Set<Int>, List<Offset>) -> Unit> { cells, path ->
-        liveCells = cells
-        livePath = path
-    }
     val currentOnCellsPainted by rememberUpdatedState(callbacks.onCellsPainted)
     val currentOnAdvanceFrame by rememberUpdatedState(callbacks.onAdvanceFrame)
     val currentOnSelectedRowChange by rememberUpdatedState(callbacks.onSelectedRowChange)
     val currentOnDrawRowPreview by rememberUpdatedState(callbacks.onDrawRowPreview)
     val currentOnCancelDrawPreview by rememberUpdatedState(callbacks.onCancelDrawPreview)
-    val currentIsPlaying by rememberUpdatedState(isPlaying)
-    val wheelScrollGate = remember { AtomicBoolean(false) }
+    val palette = LocalAppPalette.current
+    val scrollbarTouchWidthPx = with(LocalDensity.current) { 12.dp.toPx() }
+    val controller = remember { GridInteractionController() }
+    var interactionState by remember { mutableStateOf(controller.state) }
+
+    fun dispatchController(effects: List<GridEffect>) {
+        interactionState = controller.state
+        effects.forEach { effect ->
+            when (effect) {
+                is GridEffect.SelectedRowChanged -> currentOnSelectedRowChange(effect.row)
+                is GridEffect.DrawRowPreview -> currentOnDrawRowPreview(effect.hit)
+                GridEffect.CancelDrawPreview -> currentOnCancelDrawPreview()
+                GridEffect.StrokeStart -> currentOnStrokeStart()
+                is GridEffect.CellsPainted -> currentOnCellsPainted(effect.cells, effect.points)
+                GridEffect.AdvanceFrame -> currentOnAdvanceFrame()
+            }
+        }
+    }
+
+    val liveCells = interactionState.liveCells
+    val livePath = interactionState.livePath
+    val verticalScrollOffsetPx = interactionState.verticalScrollOffsetPx
+    val totalGridHeightPx = interactionState.totalGridHeightPx
+    val maxScrollPx = interactionState.maxScrollPx
+    val activeDrawRow = interactionState.activeDrawRow
+    val isActivelyDrawing = interactionState.isActivelyDrawing
+
     val outgoingCellColors = remember(outgoingStrokes, instrumentOptions, brushType) {
         if (outgoingStrokes.isEmpty()) emptyMap()
         else buildMap<Int, Color> {
@@ -118,102 +134,55 @@ internal fun GridCanvas(
         }
         colors
     }
-    val palette = LocalAppPalette.current
-    val scrollbarTouchWidthPx = with(LocalDensity.current) { 12.dp.toPx() }
-    var verticalScrollOffsetPx by remember { mutableFloatStateOf(0f) }
-    var viewportWidthPx by remember { mutableFloatStateOf(0f) }
-    var viewportHeightPx by remember { mutableFloatStateOf(0f) }
-    var activeDrawRow by remember { mutableIntStateOf(-1) }
-    var isActivelyDrawing by remember { mutableStateOf(false) }
-    var isAutoScrollCandidate by remember { mutableStateOf(false) }
-    var lastPointerScreenPos by remember { mutableStateOf(Offset.Zero) }
-    var activeCollectCallback by remember { mutableStateOf<((Offset) -> Unit)?>(null) }
-    val autoScrollController = remember { EdgeAutoScrollController() }
-    var initializedProjectId by remember { mutableStateOf("") }
-    val cellSizePx = squareCellSize(viewportWidthPx, project.steps)
-    val totalGridHeightPx = cellSizePx * project.rows.toFloat()
-    val maxScrollPx = (totalGridHeightPx - viewportHeightPx).coerceAtLeast(0f)
 
-    LaunchedEffect(project.id, project.rows, project.steps, viewportWidthPx, viewportHeightPx) {
-        verticalScrollOffsetPx = when {
-            viewportWidthPx <= 0f || viewportHeightPx <= 0f -> 0f
-            initializedProjectId != project.id -> {
-                initializedProjectId = project.id
-                val targetCenterRow = project.rows * 0.53f
-                clampedVerticalScrollOffset(
-                    targetCenterRow * cellSizePx - viewportHeightPx * 0.5f,
-                    totalGridHeightPx,
-                    viewportHeightPx
+    LaunchedEffect(
+        project.id,
+        project.steps,
+        project.rows,
+        project.rootMidi,
+        project.scale,
+        project.selectedTool,
+        brushType,
+        brushSize,
+        isPlaying,
+        scrollbarTouchWidthPx
+    ) {
+        dispatchController(
+            controller.updateConfig(
+                GridConfig(
+                    projectId = project.id,
+                    steps = project.steps,
+                    rows = project.rows,
+                    rootMidi = project.rootMidi,
+                    scaleId = project.scale,
+                    selectedTool = project.selectedTool,
+                    brushType = brushType,
+                    brushSize = brushSize,
+                    isPlaying = isPlaying,
+                    scrollbarTouchWidthPx = scrollbarTouchWidthPx
                 )
-            }
-            else -> clampedVerticalScrollOffset(
-                verticalScrollOffsetPx,
-                totalGridHeightPx,
-                viewportHeightPx
             )
-        }
-        if (cellSizePx > 0f && viewportHeightPx > 0f) {
-            val centerRow = ((verticalScrollOffsetPx + viewportHeightPx * 0.5f) / cellSizePx)
-                .toInt()
-                .coerceIn(0, project.rows - 1)
-            currentOnSelectedRowChange(centerRow)
-        }
+        )
     }
-    LaunchedEffect(verticalScrollOffsetPx, viewportHeightPx, cellSizePx) {
-        if (cellSizePx > 0f && viewportHeightPx > 0f) {
-            val centerRow = ((verticalScrollOffsetPx + viewportHeightPx * 0.5f) / cellSizePx)
-                .toInt()
-                .coerceIn(0, project.rows - 1)
-            currentOnSelectedRowChange(centerRow)
-        }
-    }
-    LaunchedEffect(isPlaying) {
-        if (isPlaying) {
-            activeDrawRow = -1
-            isActivelyDrawing = false
-            isAutoScrollCandidate = false
-            autoScrollController.reset()
-            currentOnCancelDrawPreview()
-        }
-    }
-    LaunchedEffect(isAutoScrollCandidate, maxScrollPx) {
-        if (!isAutoScrollCandidate || maxScrollPx <= 0f) return@LaunchedEffect
+
+    LaunchedEffect(interactionState.isAutoScrollCandidate, maxScrollPx) {
+        if (!interactionState.isAutoScrollCandidate || maxScrollPx <= 0f) return@LaunchedEffect
         var prevNs = withFrameNanos { it }
-        while (isAutoScrollCandidate && maxScrollPx > 0f) {
+        while (interactionState.isAutoScrollCandidate && interactionState.maxScrollPx > 0f) {
             val nowNs = withFrameNanos { it }
             val dtSeconds = ((nowNs - prevNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
             prevNs = nowNs
-            val velocity = autoScrollController.stepVelocity(
-                screenY = lastPointerScreenPos.y,
-                viewportHeightPx = viewportHeightPx,
-                cellSizePx = cellSizePx,
-                scrollOffsetPx = verticalScrollOffsetPx,
-                maxScrollPx = maxScrollPx,
-                nowNs = nowNs
-            )
-            if (velocity != 0f) {
-                val nextOffset = clampedVerticalScrollOffset(
-                    verticalScrollOffsetPx + velocity * dtSeconds,
-                    totalGridHeightPx,
-                    viewportHeightPx
-                )
-                if (nextOffset != verticalScrollOffsetPx) {
-                    verticalScrollOffsetPx = nextOffset
-                    activeCollectCallback?.invoke(lastPointerScreenPos)
-                }
-            }
+            dispatchController(controller.onAutoScrollTick(nowNs, dtSeconds))
         }
     }
 
     Box(
         modifier = modifier
             .onSizeChanged { newSize ->
-                viewportWidthPx = newSize.width.toFloat()
-                viewportHeightPx = newSize.height.toFloat()
+                dispatchController(controller.setViewportSize(newSize.width.toFloat(), newSize.height.toFloat()))
             }
             .onGloballyPositioned { coordinates ->
-                viewportWidthPx = coordinates.size.width.toFloat()
-                viewportHeightPx = coordinates.size.height.toFloat()
+                dispatchController(controller.setViewportSize(coordinates.size.width.toFloat(), coordinates.size.height.toFloat()))
             }
     ) {
         Canvas(
@@ -221,187 +190,38 @@ internal fun GridCanvas(
             .matchParentSize()
             .semantics { contentDescription = "note grid" }
             .background(palette.gridBackground)
-            .pointerInput(project.selectedTool, project.selectedInstrument, project.rootMidi, project.scale, project.steps, project.rows, brushType, brushSize, scrollbarTouchWidthPx) {
+            .pointerInput(project.id) {
                 awaitEachGesture {
-                    val tracker = CrossFrameStrokeTracker(project.steps, project.rows)
-                    val rowPreviewTracker = DrawRowPreviewTracker()
-                    val path = mutableListOf<Offset>()
-                    val isBrush = project.selectedTool == "BRUSH"
-                    var isTwoFingerPan = false
-                    var isScrollbarDrag = false
                     var gestureFinished = false
-                    var rowFeedbackEnabled = false
                     try {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        wheelScrollGate.set(false)
-                        isScrollbarDrag = maxScrollPx > 0f &&
-                            down.position.x >= size.width - scrollbarTouchWidthPx
-                        currentOnStrokeStart()
-                        rowFeedbackEnabled = canActivateDrawRowPreview(
-                            selectedTool = project.selectedTool,
-                            isPlaying = currentIsPlaying,
-                            isTwoFingerPan = false,
-                            isScrollbarDrag = isScrollbarDrag,
-                            isMouseWheelScroll = wheelScrollGate.get()
-                        )
-                        isActivelyDrawing = rowFeedbackEnabled
-                        if (!rowFeedbackEnabled) currentOnCancelDrawPreview()
-                        fun updateActiveDrawRow(position: Offset) {
-                            if (position.x < 0f || position.y < 0f || position.x >= size.width || position.y >= size.height) return
-                            val canHighlight = canActivateDrawRowPreview(
-                                selectedTool = project.selectedTool,
-                                isPlaying = currentIsPlaying,
-                                isTwoFingerPan = isTwoFingerPan,
-                                isScrollbarDrag = isScrollbarDrag,
-                                isMouseWheelScroll = wheelScrollGate.get()
-                            )
-                            if (!canHighlight) {
-                                rowFeedbackEnabled = false
-                                rowPreviewTracker.reset()
-                                activeDrawRow = -1
-                                isActivelyDrawing = false
-                                currentOnCancelDrawPreview()
-                                return
-                            }
-                            if (!rowFeedbackEnabled) return
-                            val hit = gridNoteAtViewportY(
-                                viewportY = position.y,
-                                verticalScrollOffsetPx = verticalScrollOffsetPx,
-                                cellSizePx = cellSizePx,
-                                rows = project.rows,
-                                rootMidi = project.rootMidi,
-                                scaleId = project.scale
-                            )
-                            activeDrawRow = hit.row
-                            isActivelyDrawing = true
-                            currentOnSelectedRowChange(hit.row)
-                            rowPreviewTracker.rowsToTrigger(hit.row, project.rows).forEach { previewRow ->
-                                currentOnDrawRowPreview(
-                                    GridNoteHit(
-                                        row = previewRow,
-                                        midiNote = midiForLine(
-                                            previewRow + 1,
-                                            project.rootMidi,
-                                            project.scale,
-                                            project.rows
-                                        )
-                                    )
-                                )
-                            }
-                        }
-                        fun collect(position: Offset) {
-                            if (position.x < 0f || position.y < 0f || position.x >= size.width || position.y >= size.height) return
-                            updateActiveDrawRow(position)
-                            val normX = (position.x / size.width).coerceIn(0f, 1f)
-                            val normY = ((position.y + verticalScrollOffsetPx) / totalGridHeightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                            when (val result = tracker.onPoint(normX, normY, isBrush, brushSize.level)) {
-                                CrossFrameStrokeTracker.EventResult.Ignored -> return
-                                is CrossFrameStrokeTracker.EventResult.AdvanceEdge -> {
-                                    // Fix 17 v2 (Opsi B): commit old frame (incl. step 23), advance
-                                    // to next/new frame, and show connection cell (step 0, line L)
-                                    // while keeping gesture alive with relative ratchet xRef.
-                                    path.clear()
-                                    currentOnCellsPainted(result.committedCells, result.committedPoints)
-                                    currentOnAdvanceFrame()
-                                    if (!isBrush) {
-                                        currentOnLiveChange(emptySet(), emptyList())
-                                    } else {
-                                        when (brushType) {
-                                            BrushType.FREE_DRAW -> {
-                                                val connY = ((result.connectionLine + 0.5f) / project.rows.toFloat()) * totalGridHeightPx
-                                                path.add(Offset(0f, connY.coerceIn(0f, totalGridHeightPx.coerceAtLeast(1f) - 1f)))
-                                                currentOnLiveChange(emptySet(), path.toList())
-                                            }
-                                            BrushType.BLOCK -> {
-                                                currentOnLiveChange(tracker.cellsForLive.toSet(), emptyList())
-                                            }
-                                        }
-                                    }
-                                }
-                                is CrossFrameStrokeTracker.EventResult.Draw -> {
-                                    if (isBrush) {
-                                        when (brushType) {
-                                            BrushType.FREE_DRAW -> {
-                                                val liveX = if (tracker.relativeMode) {
-                                                    ((normX - tracker.xRef).coerceIn(0f, 1f) * size.width)
-                                                } else {
-                                                    position.x
-                                                }
-                                                val absY = toAbsoluteCanvasY(position.y, verticalScrollOffsetPx)
-                                                path.add(Offset(
-                                                    liveX.coerceIn(0f, size.width - 1f),
-                                                    absY.coerceIn(0f, totalGridHeightPx.coerceAtLeast(1f) - 1f)
-                                                ))
-                                                currentOnLiveChange(emptySet(), path.toList())
-                                            }
-                                            BrushType.BLOCK -> {
-                                                currentOnLiveChange(tracker.cellsForLive.toSet(), emptyList())
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
                         down.consume()
-                        if (!isScrollbarDrag) {
-                            lastPointerScreenPos = down.position
-                            activeCollectCallback = ::collect
-                            autoScrollController.onGestureStart(down.position.y, viewportHeightPx, cellSizePx, System.nanoTime())
-                            isAutoScrollCandidate = true
-                            updateActiveDrawRow(down.position)
-                        }
-                        var previousMidY: Float? = null
+                        dispatchController(
+                            controller.onGestureDown(down.position.x, down.position.y, System.nanoTime())
+                        )
                         do {
                             val event = awaitPointerEvent()
                             val pressedChanges = event.changes.filter { it.pressed }
-                            if (isScrollbarDrag) {
-                                event.changes.forEach { it.consume() }
-                            } else if (pressedChanges.size >= 2) {
-                                isTwoFingerPan = true
-                                isAutoScrollCandidate = false
-                                autoScrollController.reset()
-                                rowFeedbackEnabled = false
-                                rowPreviewTracker.reset()
-                                activeDrawRow = -1
-                                isActivelyDrawing = false
-                                currentOnCancelDrawPreview()
+                            if (pressedChanges.size >= 2) {
                                 val midY = pressedChanges.map { it.position.y }.average().toFloat()
-                                previousMidY?.let { previous ->
-                                    val delta = midY - previous
-                                    verticalScrollOffsetPx = clampedVerticalScrollOffset(
-                                        verticalScrollOffsetPx - delta,
-                                        totalGridHeightPx,
-                                        viewportHeightPx
-                                    )
-                                }
-                                previousMidY = midY
+                                dispatchController(controller.onTwoFingerPan(midY))
                                 pressedChanges.forEach { it.consume() }
                             } else {
-                                previousMidY = null
+                                controller.onTwoFingerPanEnded()
+                                val nowNs = System.nanoTime()
                                 event.changes.forEach { change ->
-                                    if (change.pressed && !isTwoFingerPan) {
-                                        lastPointerScreenPos = change.position
-                                        autoScrollController.onPointerMove(change.position.y, viewportHeightPx, cellSizePx, System.nanoTime())
-                                        collect(change.position)
+                                    if (change.pressed) {
+                                        dispatchController(
+                                            controller.onPointerMove(change.position.x, change.position.y, nowNs)
+                                        )
                                     }
                                     change.consume()
                                 }
                             }
                         } while (event.changes.any { it.pressed })
                         gestureFinished = true
-                        // Finger lifted: commit any cells painted on the active frame.
-                        if (tracker.paintedCells.isNotEmpty()) {
-                            currentOnCellsPainted(tracker.paintedCells.toSet(), tracker.points.toList())
-                        }
                     } finally {
-                        if (!gestureFinished) currentOnCancelDrawPreview()
-                        isAutoScrollCandidate = false
-                        activeCollectCallback = null
-                        autoScrollController.reset()
-                        rowPreviewTracker.reset()
-                        activeDrawRow = -1
-                        isActivelyDrawing = false
-                        currentOnLiveChange(emptySet(), emptyList())
+                        dispatchController(controller.onGestureUp(cancelled = !gestureFinished))
                     }
                 }
             }
@@ -412,15 +232,7 @@ internal fun GridCanvas(
                         event.changes.forEach { change ->
                             val deltaY = change.scrollDelta.y
                             if (deltaY != 0f && maxScrollPx > 0f) {
-                                wheelScrollGate.set(true)
-                                activeDrawRow = -1
-                                isActivelyDrawing = false
-                                currentOnCancelDrawPreview()
-                                verticalScrollOffsetPx = clampedVerticalScrollOffset(
-                                    verticalScrollOffsetPx + deltaY * 18f,
-                                    totalGridHeightPx,
-                                    viewportHeightPx
-                                )
+                                dispatchController(controller.onWheelScroll(deltaY))
                                 change.consume()
                             }
                         }
@@ -538,30 +350,13 @@ internal fun GridCanvas(
                 .fillMaxHeight()
                 .width(12.dp)
                 .background(Color.Transparent)
-                .pointerInput(maxScrollPx, viewportHeightPx, totalGridHeightPx) {
+                .pointerInput(maxScrollPx) {
                     detectDragGestures(
                         onDragStart = { position ->
-                            val thumbRatio = (viewportHeightPx / totalGridHeightPx).coerceIn(0.08f, 1f)
-                            val thumbHeightPx = viewportHeightPx * thumbRatio
-                            val thumbTravelPx = (viewportHeightPx - thumbHeightPx).coerceAtLeast(1f)
-                            val requestedTop = position.y - thumbHeightPx * 0.5f
-                            val fraction = (requestedTop / thumbTravelPx).coerceIn(0f, 1f)
-                            verticalScrollOffsetPx = clampedVerticalScrollOffset(
-                                fraction * maxScrollPx,
-                                totalGridHeightPx,
-                                viewportHeightPx
-                            )
+                            dispatchController(controller.onScrollbarDragStart(position.y))
                         },
                         onDrag = { _, dragAmount ->
-                            val thumbRatio = (viewportHeightPx / totalGridHeightPx).coerceIn(0.08f, 1f)
-                            val thumbHeightPx = viewportHeightPx * thumbRatio
-                            val thumbTravelPx = (viewportHeightPx - thumbHeightPx).coerceAtLeast(1f)
-                            val scrollDelta = dragAmount.y / thumbTravelPx * maxScrollPx
-                            verticalScrollOffsetPx = clampedVerticalScrollOffset(
-                                verticalScrollOffsetPx + scrollDelta,
-                                totalGridHeightPx,
-                                viewportHeightPx
-                            )
+                            dispatchController(controller.onScrollbarDragDelta(dragAmount.y))
                         }
                     )
                 }
